@@ -23,25 +23,10 @@
 - **个人主页（仿 osu! 风格）**：按 UID / 用户名 / 昵称搜索查看；头像、昵称、@用户名 #UID、等级与经验、在线状态、Support 徽章、个性签名、离线头像；可改昵称（2–16 字，全局唯一，30 天限改 1 次）与头像。
 - **账号与合规**：邮箱注册 / 登录、多账号、改密改邮箱、注销账号（清除所有数据 / 永久注销）；登录后需阅读并同意《MD3 MChub 社区规则》《MD3 MChub 隐私协议》；六态在线状态（在线 / 离线 / 单人游戏 / 多人游戏 / 局域网 / 小游戏）；处罚告知与申诉入口。
 - **设置（13 类）**：账号管理、Java 管理、组件管理、好友管理、社区新闻、查看隐藏分、主题颜色（12 套，4 套免费，其余 Support 解锁）、语言（zh-CN / en-GB / en-US / ru / fr）、版本隔离、下载管理、内存占用、标语管理（含「显示宗教 / 民俗类标语」开关，默认关闭）、关于。
-- **Support 与隐藏分**：Support 兑换码（`MCHUB-XXXX-XXXX-XXXX` 一次性、可设时长与截止有效期、可作废）解锁主题 / 背景 / 签名等权益；隐藏分（150 上限、每日 +1 恢复、同 IP 关联扣分、明细与规则可见）。
-
-### 管理站（`https://<服务器>:8100/admin/`，独立 HTTPS 端口）
-
-- 管理员使用 MChub 管理员账号（邮箱 + 密码）登录；仅白名单管理员可进入；IP 登录限流（10 次失败锁 15 分钟）。
-- **用户管理**：搜索（用户名 / 邮箱 / 昵称 / UID）、详情、封禁 / 解封、禁言 / 解除、重置密码、Support 开通 / 取消、等级与经验调整、软删除 / 恢复、好友列表、审计与调整记录。
-- **标签管理**：标语库增删改、投稿审核（通过可编辑文本 / 分类 / 节日名 / 标签 / 权重）、宗教 / 民俗标签。
-- **举报处理**：待处理 / 已处理 / 已驳回，处理备注，可同时封禁 / 禁言被举报人、删除被举报消息，并通知举报人。
-- **联机房间**：查看房间与成员、强制关闭。
-- **隐藏分**：查看所有用户与扣分明细，加分 / 减分 / 设定目标分数（必填原因、留记录）。
-- **Support 兑换码**：批量生成、时长（30 / 90 / 365 天 / 永久）、截止有效期、作废、使用记录。
-- **系统公告与站内通知**：发布公告（客户端「邮箱」页展示）、向指定用户发送提醒。
-- **处罚与合规（v8）**：A/B/C/D 四级处罚（A 封号 + 留档、B 停用在线功能、C 临时禁言、D 警告，含自动升级规则）、证据（文字 + 图片）、撤销处罚、IP 封禁（手动 / 境外三振 / 同 IP 关联 / 短时请求过多）、官方邮件回复、管理站来源 IP 白名单。
-- **审计**：所有管理操作必填原因并写入 `AdminAuditLogs`（含登录 IP 与 UA），不可删除。
 
 ### 后端（`backend/MChub.Server`，ASP.NET Core 11 + EF Core）
 
 - 公开端口 **8099**：玩家 API（`/api/*`）+ 头像静态资源（`/avatars`、`/offline-avatars`）；根路径返回固定文案。
-- 管理端口 **8100（HTTPS）**：`/admin` 管理站静态页 + `/api/admin/*`、`/api/legal`、`/api/me/rules/accept`、`/api/me/punishments`、`/api/me/nickname`、`/api/me/online-status`、`/api/me/delete`、`/api/users/find` 等 v8 合规接口；可选手动配置来源 IP 白名单（`admin-allowlist.json`，为空 = 不限制）。
 - 数据：SQLite（默认 `mchub.db`，可切 PostgreSQL）；表结构迁移由 `Data/SchemaMigrator.cs` 自动完成（SQLite / PostgreSQL 双实现，兼容旧库）。
 - 安全：PBKDF2 密码哈希；JWT 访问令牌（含 `tv` 令牌版本，封禁 / 重置密码 / 注销后旧令牌立即失效）；登录限流；IP 封禁中间件；离线 IP 归属地库 `data/ip2region_v4.xdb`（缺失时自动降级为不判定境外）。
 
@@ -90,7 +75,6 @@ dotnet run --project backend/MChub.Server/MChub.Server.csproj
 # 玩家 API：http://127.0.0.1:5080/
 ```
 首次启动会在工作目录生成 `mchub.db`（SQLite）并自动执行表结构迁移（含 UID / 昵称 / 处罚 / 群组 / 邮箱等 v8 表）；PostgreSQL 可参考 `backend/docker-compose.yml` 与 `backend/README.md`。
-> 管理端口（默认 8100 HTTPS）仅当 `certs/admin-console.crt` 与 `certs/admin-console.key`（或 `Admin:CertPath` / `Admin:KeyPath`）存在时监听；端口可用配置 `Admin:Port` 覆盖。
 
 ### 构建原生客户端（单文件自包含）
 ```powershell
@@ -109,7 +93,7 @@ dotnet test tests/MChub.Tests/MChub.Tests.csproj
 
 每次完成一次改动后（用户约定）：
 
-1. 本地验证（后端 `dotnet build` / `dotnet test`；管理站 JS 用 `node --check`；客户端 `dotnet publish` 并实机启动验证）；在 `docs/MChub v6.0 开发交付说明.md` 追加版本小节；
+1. 本地验证（后端 `dotnet build` / `dotnet test`；客户端 `dotnet publish` 并实机启动验证）；在 `docs/MChub v6.0 开发交付说明.md` 追加版本小节；
 2. 同步版本号：`src/MChub.App/ShellParts.cs` 的 `Version`、`MainForm.AppVersion`、`backend/MChub.Server/wwwroot/js/core.js` 的 `APP_VERSION`（当前 `v8.0.0`；发布脚本读 `core.js` 的 `APP_VERSION` 作为 tag 名）；
 3. 本机归档并发布桌面壳：`powershell -NoProfile -ExecutionPolicy Bypass -File _setup\publish-release.ps1 -Publish`；
 4. 部署后端到服务器（`_setup\deploy-v72.ps1` / `deploy-server.ps1`：publish linux-x64 → tar → Posh-SSH 上传 `/opt/mchub` → `systemctl restart mchub-api`）；
