@@ -253,6 +253,27 @@ public sealed class SettingsPage : PageBase
 
     // ------------------------------------------------------------------ account
 
+    private async Task DeleteAccountAsync(string mode)
+    {
+        if (App.User is null) return;
+        var modeLabel = mode == "clear" ? "清除所有数据" : "永久注销";
+        if (!Host.Confirm("注销账号 · " + modeLabel,
+            mode == "clear"
+                ? "确定清除你的所有数据并注销账号吗？此操作不可恢复；原邮箱与用户名可重新注册。"
+                : "确定永久注销账号吗？此操作不可恢复；用户名与邮箱将保留且不可再注册，任何人无法登录或查找到该账号。",
+            "继续", true)) return;
+        var pwd = Host.Prompt("验证密码", "请输入当前账号密码以确认「" + modeLabel + "」", "", true);
+        if (pwd is null) return;
+        try
+        {
+            await App.Api.SendAsync(HttpMethod.Post, "api/me/delete", new { mode, password = pwd });
+            Toast("账号已" + (mode == "clear" ? "清除数据并注销" : "永久注销") + "，已退出登录。", "success");
+            (Host as MainForm)?.DoLogout();
+        }
+        catch (ApiException ex) { Toast(ex.Message, "error"); }
+        catch (Exception ex) { Toast("注销失败：" + ex.Message, "error"); }
+    }
+
     private void PaneAccount()
     {
         var x = _cx; var w = _cw;
@@ -272,11 +293,25 @@ public sealed class SettingsPage : PageBase
         {
             var av = new PlatformAvatar { User = u, Location = new Point(20, 48), Size = new Size(58, 58) };
             c1.Controls.Add(av);
-            CL(c1, u.Username + "  " + T("settings.level") + u.Level, 92, 48, w - 420, 26, 12.5f, true);
-            CL(c1, T("settings.accountEmail") + "：" + u.Email + "   ·   " + T("profile.experience") + " " + u.Experience, 92, 78, w - 420, 22, 9f, false, Muted);
+            CL(c1, u.Display + "  #" + u.Uid + "   " + T("settings.level") + u.Level, 92, 46, w - 490, 26, 12.5f, true);
+            CL(c1, "@" + u.Username + "  ·  " + T("settings.accountEmail") + "：" + u.Email + "   ·   " + T("profile.experience") + " " + u.Experience, 92, 76, w - 490, 22, 9f, false, Muted);
             var tagChip = Ui.Chip(u.IsSupport ? "Support" : (u.IsAdmin ? "Admin" : "Lv." + u.Level));
             tagChip.BackColor = CardC; tagChip.ForeColor = u.IsSupport ? ColorTranslator.FromHtml("#9a6a00") : Accent;
             tagChip.Location = new Point(92, 108); c1.Controls.Add(tagChip);
+            var chipX = 92 + tagChip.Width + 8;
+            if (u.OnlineRestricted)
+            {
+                var rc = Ui.Chip("在线功能已停用");
+                rc.BackColor = CardC; rc.ForeColor = ThemeManager.Pal.Danger;
+                rc.Location = new Point(chipX, 108); c1.Controls.Add(rc);
+                chipX += rc.Width + 6;
+            }
+            if (u.IsMuted)
+            {
+                var mc2 = Ui.Chip("禁言中");
+                mc2.BackColor = CardC; mc2.ForeColor = ThemeManager.Pal.Danger;
+                mc2.Location = new Point(chipX, 108); c1.Controls.Add(mc2);
+            }
 
             var bx = w - 372;
             var prof = CB(c1, T("profile.open"), UiKind.Primary, bx, 54, 116, 34, "user"); prof.Click += (_, _) => Host.OpenProfile();
@@ -346,6 +381,49 @@ public sealed class SettingsPage : PageBase
                 finally { bp.Enabled = true; }
             };
             _y += 184;
+        }
+
+        if (u != null)
+        {
+            // 昵称与 UID
+            var cn = Card(x, _y, w, 132);
+            CL(cn, "昵称与 UID", 20, 14, w - 40, 24, 11.5f, true);
+            CL(cn, "你的 UID 是 #" + u.Uid + "（注册时系统分配，不可修改）；昵称 2~16 个字，与所有用户名/昵称全局唯一（不区分大小写），每 30 天只能修改一次。", 20, 40, w - 40, 22, 9f, false, Muted);
+            var nn = CI(cn, "输入新昵称（2~16 个字）", 20, 76, 300);
+            nn.Value = u.Display;
+            var bn = CB(cn, "保存昵称", UiKind.Primary, 332, 77, 116, 36, "save");
+            bn.Click += async (_, _) =>
+            {
+                var nick = nn.Value.Trim();
+                if (nick.Length < 2 || nick.Length > 16) { Toast("昵称需为 2~16 个字。", "warn"); return; }
+                if (nick == u.Display) { Toast("昵称没有变化。", "warn"); return; }
+                try
+                {
+                    bn.Enabled = false;
+                    await App.Api.SendAsync(HttpMethod.Post, "api/me/nickname", new { nickname = nick });
+                    await App.RefreshMeAsync();
+                    Toast("昵称已修改。", "success");
+                    Rebuild();
+                }
+                catch (ApiException ex) { Toast(ex.Message, "error"); }
+                catch (Exception ex) { Toast("修改失败：" + ex.Message, "error"); }
+                finally { bn.Enabled = true; }
+            };
+            var br = CB(cn, "查看社区规则与隐私协议", UiKind.Secondary, 460, 77, 210, 36, "edit");
+            br.Click += (_, _) => (Host as MainForm)?.ShowRulesDialogAsync(requireAccept: false);
+            _y += 132 + 12;
+
+            // 注销账号
+            var cd = Card(x, _y, w, 162);
+            CL(cd, "注销账号", 20, 14, w - 40, 24, 11.5f, true);
+            CL(cd, "注销方式一「清除所有数据」：删除用户名、邮箱、头像、好友、聊天、收藏等全部数据，原邮箱/用户名可重新注册。", 20, 42, w - 40, 20, 9f, false, Muted);
+            CL(cd, "注销方式二「永久注销」：保留用户名与邮箱且不可再注册，任何人无法登录或查找到该账号；对外显示为已注销用户。", 20, 66, w - 40, 20, 9f, false, Muted);
+            var dc = CB(cd, "清除所有数据", UiKind.Danger, 20, 92, 130, 36, "delete");
+            dc.Click += async (_, _) => await DeleteAccountAsync("clear");
+            var dp = CB(cd, "永久注销", UiKind.Danger, 160, 92, 110, 36, "delete");
+            dp.Click += async (_, _) => await DeleteAccountAsync("permanent");
+            CL(cd, "注销前需验证当前密码；合规记录（举报、处罚、审计）会按法规保留。", 20, 136, w - 40, 20, 8.6f, false, ThemeManager.Pal.Faint);
+            _y += 162 + 12;
         }
 
         // 离线 Minecraft 账号与离线头像
@@ -1125,11 +1203,11 @@ public sealed class SettingsPage : PageBase
         var x = _cx; var w = _cw;
         Header(T("settings.aboutTitle"), T("settings.aboutSub"), "info");
         var c = Card(x, _y, w, 250);
-        CL(c, "MChub  v7.2  ·  MD3 团队", 20, 18, w - 40, 28, 13f, true);
+            CL(c, "MChub  " + MainForm.AppVersion + "  ·  MD3 团队", 20, 18, w - 40, 28, 13f, true);
         CL(c, T("about.tagline"), 20, 52, w - 40, 24, 9.5f, false, Muted);
         CL(c, T("about.thanksPcl"), 20, 86, w - 40, 22, 8.8f, false);
         CL(c, T("about.thanksAi"), 20, 112, w - 40, 22, 8.8f, false);
-        CL(c, T("about.foot", ("version", "v7.2")), 20, 148, w - 40, 22, 8.6f, false, Muted);
+            CL(c, T("about.foot", ("version", MainForm.AppVersion)), 20, 148, w - 40, 22, 8.6f, false, Muted);
         var ob = CB(c, T("settings.aboutOpen"), UiKind.Primary, 20, 186, 140, 36, "info");
         ob.Click += (_, _) => Host.Navigate("about");
         _y += 262;

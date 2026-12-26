@@ -39,18 +39,29 @@ public static class AuthEndpoints
             }
 
             var (hash, salt) = hasher.Hash(request.Password);
+            var now = DateTimeOffset.UtcNow;
+            var nextUid = (await db.Users.MaxAsync(u => (int?)u.Uid) ?? 0) + 1;
+            var ip = context.GetClientIp();
             var user = new User
             {
                 Email = email,
                 Username = username,
+                // v8.0：注册分配递增 UID；昵称默认=系统用户名（可在个人主页修改）
+                Uid = nextUid,
+                Nickname = username,
+                NicknameChangedAt = null,
                 PasswordHash = hash,
                 PasswordSalt = salt,
                 // 注册时记录来源 IP（隐藏分按 IP 注册账号数扣减上限用）与 Support 自动标记
-                RegisterIp = context.GetClientIp(),
+                RegisterIp = ip,
+                LastIp = ip,
                 IsSupport = SupportConfig.IsSupportUsername(username, support.Usernames),
             };
             db.Users.Add(user);
             await db.SaveChangesAsync();
+
+            // v8.0：新用户默认加入交友广场大群（默认免打扰）
+            await JoinPlazaAsync(db, user, now);
 
             return Results.Created("/api/me", await IssueAsync(user, db, jwt));
         });
@@ -59,7 +70,8 @@ public static class AuthEndpoints
             LoginRequest request,
             AppDbContext db,
             PasswordHasher hasher,
-            JwtService jwt) =>
+            JwtService jwt,
+            HttpContext context) =>
         {
             var email = (request.Email ?? string.Empty).Trim().ToLowerInvariant();
             var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email);
@@ -85,8 +97,20 @@ public static class AuthEndpoints
 
             SupportLifecycle.Normalize(user, now);
             user.LastSeenAt = now;
+            user.LastIp = context.GetClientIp();
             DailyExp.Grant(db, user);
             await db.SaveChangesAsync();
+
+            // v8.0：登录时也做境外 IP 三振判定（Bearer 中间件此时还没看到令牌）
+            await Compliance.HandleOverseasAsync(db, user, user.LastIp ?? "", now);
+            if (AccountState.IsBannedActive(user, now))
+            {
+                var reason = string.IsNullOrWhiteSpace(user.BanReason) ? "违反社区规范" : user.BanReason;
+                return Results.Json(
+                    new { error = $"该账号已被封禁：{reason}（剩余 {AccountState.FormatRemaining(user.BannedUntil, now)}），封禁期间无法登录。" },
+                    statusCode: 403);
+            }
+
             return Results.Ok(await IssueAsync(user, db, jwt));
         });
 
@@ -150,6 +174,35 @@ public static class AuthEndpoints
         await db.SaveChangesAsync();
 
         return new AuthResponse(jwt.CreateAccessToken(user), refresh.Token, UserDto.From(user));
+    }
+
+    /// <summary>v8.0：把用户加入交友广场大群（默认免打扰），幂等。</summary>
+    internal static async Task JoinPlazaAsync(AppDbContext db, User user, DateTimeOffset now)
+    {
+        if (user.IsSystem)
+        {
+            return;
+        }
+
+        var plaza = await db.ChatGroups.FirstOrDefaultAsync(g => g.IsPlaza);
+        if (plaza is null)
+        {
+            return;
+        }
+
+        if (!await db.GroupMembers.AnyAsync(m => m.GroupId == plaza.Id && m.UserId == user.Id))
+        {
+            db.GroupMembers.Add(new GroupMember
+            {
+                GroupId = plaza.Id,
+                UserId = user.Id,
+                Role = "member",
+                DoNotDisturb = true,
+                JoinedAt = now,
+                LastReadAt = now,
+            });
+            await db.SaveChangesAsync();
+        }
     }
 
     private static string? Validate(string email, string username, string password)

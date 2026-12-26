@@ -10,7 +10,7 @@ namespace MChub.App;
 /// <summary>原生桌面壳主窗口：自绘顶栏 + 左侧导航 + 页面宿主 + 启动闪屏 + Toast。</summary>
 public sealed class MainForm : Form, IWindowHost, IPageHost
 {
-    public const string AppVersion = "v7.2";
+    public const string AppVersion = "v8.0.0";
 
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
@@ -24,6 +24,7 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
     private readonly Panel _splash;
     private readonly System.Windows.Forms.Timer _toastTimer;
     private readonly System.Windows.Forms.Timer _splashTimer;
+    private readonly System.Windows.Forms.Timer _presenceTimer;
     private readonly Dictionary<string, PageBase> _pages = new();
     private PageBase? _current;
     private string _route = "";
@@ -79,6 +80,9 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toast.Visible = false; };
         _splashTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         _splashTimer.Tick += (_, _) => { _splashTimer.Stop(); FinishSplash(); };
+        _presenceTimer = new System.Windows.Forms.Timer { Interval = 35000 };
+        _presenceTimer.Tick += (_, _) => { _ = App.ReportOnlineStatusAsync(); };
+        _presenceTimer.Start();
 
         _splash = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
         _splash.Paint += SplashPaint;
@@ -245,8 +249,43 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
     {
         ApplyUserTheme();
         await SyncAfterLoginAsync();
+        _ = App.ReportOnlineStatusAsync();
         try { _nav.Invalidate(); _top.Crumb = CrumbFor(_route); _top.Invalidate(); } catch { }
         if (_current is not null) _current.Rebuild();
+        if (App.User is not null && !App.User.RulesAccepted)
+            await ShowRulesDialogAsync(requireAccept: true);
+    }
+
+    /// <summary>社区规则与隐私协议：首次登录/注册后必须阅读并同意；也供账号菜单随时查看。</summary>
+    public async Task ShowRulesDialogAsync(bool requireAccept = false)
+    {
+        try
+        {
+            var legal = await App.Api.SendAsync(HttpMethod.Get, "api/legal", null, auth: false, timeoutMs: 8000);
+            var accepted = RulesDialog.Show(this, legal, requireAccept);
+            if (requireAccept && !accepted)
+            {
+                Toast("需同意《MD3 MChub 社区规则》与《MD3 MChub 隐私协议》后才能继续使用，已退出登录。", "warn");
+                DoLogout();
+                return;
+            }
+            if (accepted && requireAccept)
+            {
+                try
+                {
+                    await App.Api.SendAsync(HttpMethod.Post, "api/me/rules/accept", new { });
+                    await App.RefreshMeAsync();
+                    Toast("已同意《MD3 MChub 社区规则》与《MD3 MChub 隐私协议》。", "success");
+                    if (_current is not null) _current.Rebuild();
+                }
+                catch (Exception ex) { Toast("提交规则同意失败：" + ex.Message, "error"); }
+            }
+        }
+        catch (Exception ex)
+        {
+            Toast("加载社区规则失败：" + ex.Message, "error");
+            if (requireAccept) MessageBox.Show(this, "无法加载社区规则与隐私协议，请检查网络后重试。", "MChub", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private async Task SyncAfterLoginAsync()
@@ -351,11 +390,12 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
         var u = App.User;
         if (u is not null)
         {
-            var head = new ToolStripMenuItem(u.Username + "  ·  Lv." + u.Level) { Enabled = false };
+            var head = new ToolStripMenuItem((string.IsNullOrWhiteSpace(u.Nickname) ? u.Username : u.Nickname) + "  #" + u.Uid + "  ·  Lv." + u.Level) { Enabled = false };
             cms.Items.Add(head);
             cms.Items.Add(new ToolStripSeparator());
             cms.Items.Add(Ui.T("nav.profile"), null, (_, _) => OpenProfile(u.Username));
             cms.Items.Add(Ui.T("nav.settings"), null, (_, _) => Navigate("settings", "account"));
+            cms.Items.Add("社区规则与隐私协议", null, (_, _) => _ = ShowRulesDialogAsync(requireAccept: false));
             cms.Items.Add(new ToolStripSeparator());
             cms.Items.Add(Ui.T("settings.logout"), null, (_, _) => DoLogout());
         }
@@ -399,8 +439,10 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
             "rooms" => I18n.T("nav.rooms"),
             "channel/mail" => I18n.T("nav.mail"),
             "channel/forum" => I18n.T("nav.forum"),
-            "channel/friends" => I18n.T("nav.friends"),
-            "channel/plaza" => I18n.T("nav.plaza"),
+            "channel/social" => "社交",
+            "channel/friends" => "社交",
+            "channel/plaza" => "社交 · 群组",
+            "channel/news" => "MC 新闻",
             "settings" => I18n.T("nav.settings"),
             "profile" => I18n.T("nav.profile"),
             "about" => I18n.T("nav.about"),
@@ -422,7 +464,9 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
             "channel/mail" => new MailPage(this),
             "channel/forum" => new ForumPage(this),
             "channel/friends" => new FriendsPage(this),
-            "channel/plaza" => new PlazaPage(this),
+            "channel/social" => new FriendsPage(this),
+            "channel/plaza" => new FriendsPage(this),
+            "channel/news" => new NewsPage(this),
             "settings" => new SettingsPage(this),
             "profile" => new ProfilePage(this),
             "about" => new AboutPage(this),
@@ -562,6 +606,7 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
                 App.RunningVersion = root.Str("versionId", "");
                 App.LaunchMessage = "";
                 App.RaiseGame();
+                _ = App.ReportOnlineStatusAsync();
                 Toast(I18n.T("start.gameStarted", ("version", App.RunningVersion ?? "")));
                 break;
             case "game-log":
@@ -576,6 +621,7 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
                 App.GameRunning = false; App.GameStarting = false; App.GameStopping = false;
                 App.RunningVersion = null;
                 App.RaiseGame();
+                _ = App.ReportOnlineStatusAsync();
                 if (!root.Bool("cancelled"))
                     Toast(I18n.T("start.gameExited", ("code", root.Str("code", "0"))));
                 break;
@@ -748,6 +794,6 @@ public sealed class MainForm : Form, IWindowHost, IPageHost
         }
         catch { }
         try { _service?.Dispose(); } catch { }
-        try { _toastTimer.Dispose(); _splashTimer.Dispose(); } catch { }
+        try { _toastTimer.Dispose(); _splashTimer.Dispose(); _presenceTimer.Dispose(); } catch { }
     }
 }

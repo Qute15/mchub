@@ -110,13 +110,26 @@ public static class ProfileEndpoints
         app.MapGet("/api/users/{username}", async (string username, AppDbContext db) =>
         {
             var name = (username ?? string.Empty).Trim();
-            var user = await db.Users.FirstOrDefaultAsync(u => u.Username == name);
+            var key = name.StartsWith("uid:", StringComparison.OrdinalIgnoreCase) ? name[4..].Trim() : name.TrimStart('#');
+            User? user;
+            if (int.TryParse(key, out var uidKey))
+            {
+                user = await db.Users.FirstOrDefaultAsync(u => u.Uid == uidKey && u.DeletedAt == null);
+            }
+            else
+            {
+                var lower = key.ToLowerInvariant();
+                user = await db.Users.FirstOrDefaultAsync(u =>
+                    u.DeletedAt == null && (u.Username.ToLower() == lower || (u.Nickname != null && u.Nickname.ToLower() == lower)));
+            }
+
             if (user is null)
             {
                 return Results.NotFound(new { message = "用户不存在。" });
             }
 
             var avatars = await db.OfflineAvatars.Where(a => a.UserId == user.Id).ToListAsync();
+            var now = DateTimeOffset.UtcNow;
             return Results.Ok(new PublicProfileDto(
                 user.Id,
                 user.Username,
@@ -129,7 +142,11 @@ public static class ProfileEndpoints
                 avatars
                     .OrderBy(a => a.OfflineName, StringComparer.OrdinalIgnoreCase)
                     .Select(a => new OfflineAvatarDto(a.OfflineName, a.Url))
-                    .ToList()));
+                    .ToList(),
+                user.Uid,
+                string.IsNullOrEmpty(user.Nickname) ? user.Username : user.Nickname,
+                SocialEndpoints.OnlineStatusOf(user, now),
+                user.LastSeenAt));
         });
     }
 

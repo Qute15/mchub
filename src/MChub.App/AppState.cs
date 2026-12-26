@@ -192,6 +192,12 @@ public sealed class AuthUser
     public bool IsSupport, IsAdmin;
     public string? AvatarUrl;
     public DateTimeOffset CreatedAt;
+    public int Uid;
+    public string Nickname = "";
+    public bool OnlineRestricted, IsMuted, RulesAccepted;
+
+    /// <summary>对外显示名：优先昵称，其次系统用户名。</summary>
+    public string Display => string.IsNullOrWhiteSpace(Nickname) ? Username : Nickname;
 
     public static AuthUser From(JsonElement e) => new()
     {
@@ -204,6 +210,11 @@ public sealed class AuthUser
         IsAdmin = e.Bool("isAdmin"),
         AvatarUrl = e.Str("avatarUrl", "").Length > 0 ? e.Str("avatarUrl") : null,
         CreatedAt = DateTimeOffset.TryParse(e.Str("createdAt"), out var c) ? c : DateTimeOffset.UtcNow,
+        Uid = e.Int("uid"),
+        Nickname = e.Str("nickname", e.Str("username")),
+        OnlineRestricted = e.Bool("onlineRestricted"),
+        IsMuted = e.Bool("isMuted"),
+        RulesAccepted = e.Bool("rulesAccepted"),
     };
 }
 
@@ -316,6 +327,30 @@ public static class App
     public static string OfflineUsername => Config.OfflineUsername;
     public static bool Support => User?.IsSupport == true;
     public static bool IsAdmin => User?.IsAdmin == true;
+    public static string DisplayName => User is null ? "" : (string.IsNullOrWhiteSpace(User.Nickname) ? User.Username : User.Nickname);
+    /// <summary>重新拉取 /api/me 并应用（徽章、规则同意、封禁/禁言/在线限制等状态）。</summary>
+    public static async Task<bool> RefreshMeAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Api.Token)) return false;
+        try
+        {
+            var me = await Api.SendAsync(HttpMethod.Get, "api/me", null, auth: true, timeoutMs: 8000);
+            var data = me.Get("data") ?? me;
+            ApplyUser(AuthUser.From(data));
+            return true;
+        }
+        catch { return false; }
+    }
+    /// <summary>上报在线状态（"single" 表示正在单人游戏，空串表示空闲在线）；同时作为在线心跳。</summary>
+    public static async Task ReportOnlineStatusAsync()
+    {
+        if (User is null || string.IsNullOrWhiteSpace(Api.Token)) return;
+        try
+        {
+            await Api.SendAsync(HttpMethod.Post, "api/me/online-status", new { status = GameRunning ? "single" : "" }, auth: true, timeoutMs: 6000, retry: false);
+        }
+        catch { }
+    }
     public static string DataDir => Config.DataRootPath;
     public static string NativeDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MChubDesktop");
     private static string StorePath => Path.Combine(NativeDir, "native.json");

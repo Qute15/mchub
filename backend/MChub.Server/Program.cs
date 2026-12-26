@@ -1,8 +1,10 @@
 using MChub.Server.Auth;
 using MChub.Server.Data;
 using MChub.Server.Endpoints;
+using MChub.Server.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
+using System.Net;
 using System.Security.Cryptography.X509Certificates;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -73,6 +75,9 @@ if (adminTlsAvailable)
 
 var app = builder.Build();
 
+// v8.0：IP 归属地离线库（ip2region）。文件缺失时 GeoIp 自动降级为“不判定境外”，不影响其他功能。
+GeoIp.Init(Path.Combine(app.Environment.ContentRootPath, "data", "ip2region_v4.xdb"));
+
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -83,12 +88,40 @@ using (var scope = app.Services.CreateScope())
 
 // 管理站静态资源目录（不放进 wwwroot，公网端口不可访问）
 var adminRoot = Path.Combine(app.Environment.ContentRootPath, "admin");
+// v8.0：管理站来源 IP 白名单（admin-allowlist.json，空/不存在 = 不限制；可在管理站「处罚与合规 → IP 白名单」维护）
+var adminAllowFile = Path.Combine(app.Environment.ContentRootPath, "admin-allowlist.json");
+string[] LoadAdminAllowList()
+{
+    try
+    {
+        if (!File.Exists(adminAllowFile))
+        {
+            return Array.Empty<string>();
+        }
+
+        return System.Text.Json.JsonSerializer.Deserialize<string[]>(File.ReadAllText(adminAllowFile)) ?? Array.Empty<string>();
+    }
+    catch
+    {
+        return Array.Empty<string>();
+    }
+}
+
 app.Use(async (context, next) =>
 {
     var isAdminPort = adminTlsAvailable && context.Connection.LocalPort == adminPort;
     var path = context.Request.Path.Value ?? "/";
     if (isAdminPort)
     {
+        var allowList = LoadAdminAllowList();
+        if (allowList.Length > 0 && !AdminIpAllowed(context.GetClientIp(), allowList))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "text/plain; charset=utf-8";
+            await context.Response.WriteAsync("管理站已启用来源 IP 白名单，当前 IP 不在允许范围内。");
+            return;
+        }
+
         if (path == "/" || path == "/admin")
         {
             context.Response.Redirect("/admin/");
@@ -176,6 +209,90 @@ app.Use(async (context, next) =>
     await next();
 });
 
+// v8.0：IP 封禁 / 短时请求限流 / 境外 IP 三振 / 在线功能停用拦截（仅玩家 API 生效；管理站与健康检查不受影响）
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path.Value ?? "/";
+    var isPlayerApi = path.StartsWith("/api", StringComparison.OrdinalIgnoreCase)
+        && !path.StartsWith("/api/admin", StringComparison.OrdinalIgnoreCase)
+        && !path.StartsWith("/api/health", StringComparison.OrdinalIgnoreCase);
+    if (!isPlayerApi)
+    {
+        await next();
+        return;
+    }
+
+    var db = context.RequestServices.GetRequiredService<AppDbContext>();
+    var ip = context.GetClientIp();
+    var now = DateTimeOffset.UtcNow;
+
+    // 1) IP 封禁（管理员 / 自动处罚 / 境外三振 / 限流临时封禁）
+    var ban = await Compliance.FindActiveIpBanAsync(db, ip, now);
+    if (ban is not null)
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            code = "ip_banned",
+            error = $"你的 IP 已被封禁：{Compliance.DescribeIpBan(ban, now)}。如有异议，请通过站内邮箱联系 MD3 官方。",
+        }));
+        return;
+    }
+
+    // 2) 短时请求过多 → 临时封禁 15 分钟
+    if (IpRateLimiter.Hit(ip, now))
+    {
+        await IpRateLimiter.ApplyTempBanAsync(db, ip, now);
+        context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            code = "rate_limited",
+            error = "请求过于频繁，你的 IP 已被临时限制 15 分钟，请稍后再试。",
+        }));
+        return;
+    }
+
+    // 3) 已登录用户：境外 IP 三振 + 在线功能停用拦截
+    if (context.Items["uid"] is Guid uid)
+    {
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == uid);
+        if (user is not null && !AccountState.IsDeleted(user))
+        {
+            var outcome = await Compliance.HandleOverseasAsync(db, user, ip, now);
+            if (AccountState.IsBannedActive(user, now))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json; charset=utf-8";
+                var remain = AccountState.FormatRemaining(user.BannedUntil, now);
+                await context.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    code = "banned",
+                    error = user.BannedUntil is null
+                        ? $"你的账号已被封禁：{user.BanReason ?? "违反社区规范"}。"
+                        : $"你的账号已被封禁：{user.BanReason ?? "违反社区规范"}（剩余 {remain}）。",
+                }));
+                return;
+            }
+
+            if (user.OnlineRestricted && IsOnlineWrite(context))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json; charset=utf-8";
+                await context.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    code = "online_restricted",
+                    error = "你的在线功能已被停用（添加好友不受影响），暂时不能使用该功能。",
+                }));
+                return;
+            }
+        }
+    }
+
+    await next();
+});
+
 app.MapGet("/api/health", () => Results.Ok(new
 {
     status = "ok",
@@ -197,5 +314,77 @@ app.MapAdminEndpoints();
 app.MapAdminConsoleEndpoints();
 app.MapAdminScoreEndpoints();
 app.MapAdminNotifyEndpoints();
+app.MapComplianceEndpoints();
+app.MapGroupEndpoints();
+app.MapMailEndpoints();
 
 app.Run();
+
+static bool AdminIpAllowed(string? clientIp, string[] allowed)
+{
+    if (string.IsNullOrEmpty(clientIp))
+    {
+        return false;
+    }
+
+    if (allowed.Any(a => a.Trim() == "*"))
+    {
+        return true;
+    }
+
+    if (!IPAddress.TryParse(clientIp, out var addr))
+    {
+        return false;
+    }
+
+    foreach (var raw in allowed)
+    {
+        var entry = (raw ?? string.Empty).Trim();
+        if (entry.Length == 0)
+        {
+            continue;
+        }
+
+        if (entry == clientIp)
+        {
+            return true;
+        }
+
+        if (IPNetwork.TryParse(entry, out var network) && network.Contains(addr))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// v8.0：判断某个请求是否属于「在线功能写操作」（B 类 / 境外三振第 2 次后停用；加好友与只读请求不受影响）。
+static bool IsOnlineWrite(HttpContext context)
+{
+    var method = context.Request.Method;
+    if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method))
+    {
+        return false;
+    }
+
+    var path = (context.Request.Path.Value ?? string.Empty).ToLowerInvariant();
+    if (path.StartsWith("/api/friends") || path.StartsWith("/api/me") || path.StartsWith("/api/auth")
+        || path.StartsWith("/api/reports") || path.StartsWith("/api/support") || path.StartsWith("/api/terms"))
+    {
+        return false;
+    }
+
+    if (path.StartsWith("/api/messages") || path.StartsWith("/api/groups") || path.StartsWith("/api/rooms") || path.StartsWith("/api/mail"))
+    {
+        // 已读 / 免打扰等本地偏好类操作不算在线内容
+        if (path.EndsWith("/read") || path.EndsWith("/read-all") || path.EndsWith("/settings"))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    return false;
+}

@@ -62,9 +62,9 @@ public sealed class ProfilePage : PageBase
 
         // 按用户名查看
         var look = Card(PX, _y, w, 64);
-        var input = new UiInput("输入玩家用户名查看主页…", 36, false, 260) { Location = new Point(16, 13), Size = new Size(300, 36) };
+        var input = new UiInput("输入 UID、用户名或昵称查看主页…", 36, false, 300) { Location = new Point(16, 13), Size = new Size(340, 36) };
         var go = Btn("查看主页", UiKind.Primary, 36, "user");
-        go.Location = new Point(326, 14);
+        go.Location = new Point(366, 14);
         go.Click += async (_, _) =>
         {
             var n = input.Value.Trim();
@@ -78,7 +78,7 @@ public sealed class ProfilePage : PageBase
         if (!string.IsNullOrWhiteSpace(_username))
         {
             var back = Btn("看自己的主页", UiKind.Ghost, 32, "user");
-            back.Location = new Point(326 + go.Width + 8, 16);
+            back.Location = new Point(366 + go.Width + 8, 16);
             back.Click += async (_, _) => { _username = null; _profile = null; _error = ""; Rebuild(); await LoadAsync(); };
             look.Controls.Add(back);
         }
@@ -128,13 +128,18 @@ public sealed class ProfilePage : PageBase
 
         var d = _profile.Value;
         var uname = d.Str("username", name);
+        var nickname = d.Str("nickname", "");
+        if (nickname.Length == 0) nickname = uname;
+        var uid = d.Int("uid", 0);
+        var onlineStatus = d.Str("onlineStatus", "");
         var level = d.Int("level", 1);
         var exp = d.Int("experience", 0);
         var isSupport = d.Bool("isSupport");
         var sig = d.Str("signature", "");
         var created = d.Str("createdAt", "");
         var avatarUrl = d.Str("avatarUrl", "");
-        var isSelf = App.User is not null && string.Equals(App.User.Username, uname, StringComparison.OrdinalIgnoreCase);
+        var pid = d.Str("id", "");
+        var isSelf = App.User is not null && (pid.Length > 0 ? string.Equals(App.User.Id.ToString(), pid, StringComparison.OrdinalIgnoreCase) : string.Equals(App.User.Username, uname, StringComparison.OrdinalIgnoreCase));
         var offlineAvatars = d.Arr("offlineAvatars");
 
         // 资料卡
@@ -158,19 +163,21 @@ public sealed class ProfilePage : PageBase
                 using var clip = new System.Drawing.Drawing2D.GraphicsPath(); clip.AddEllipse(avatarRect);
                 var st = g.Save(); g.SetClip(clip); AvatarPainter.DrawOffline(g, avatarRect, uname); g.Restore(st);
             }
-            Ui.Text(g, uname, Ui.F(19f, true), p.Text, new RectangleF(156, 30, 400, 40));
+            Ui.Text(g, nickname, Ui.F(19f, true), p.Text, new RectangleF(156, 26, 400, 36));
+            Ui.Text(g, "@" + uname + "  #" + uid, Ui.F(9f), p.Muted, new RectangleF(156, 62, 400, 18));
             float cx = 156;
             var chipFont = Ui.F(8.6f, true);
             void Chip(string text, Color fg, Color bg)
             {
                 var sz = g.MeasureString(text, chipFont);
-                var r = new RectangleF(cx, 78, sz.Width + 18, 24);
+                var r = new RectangleF(cx, 82, sz.Width + 18, 24);
                 Ui.FillRound(g, r, bg, 12);
                 Ui.Text(g, text, chipFont, fg, r, StringAlignment.Center);
                 cx += r.Width + 8;
             }
             Chip("Lv." + level, p.Accent, p.AccentSoft);
             if (isSupport) Chip("Support 支持者", Color.FromArgb(255, 180, 120, 10), Color.FromArgb(40, 250, 200, 80));
+            if (!isSelf && onlineStatus.Length > 0) Chip(OnlineLabel(onlineStatus), Color.FromArgb(28, 160, 110, 60), Color.FromArgb(30, 40, 200, 120));
             if (isSelf) Chip("这是你", p.Muted, p.CardAlt);
             Ui.Text(g, "经验值 " + exp + " EXP", Ui.F(9.6f), p.Text, new RectangleF(156, 112, 300, 22));
             var join = TryFormatDate(created);
@@ -309,6 +316,16 @@ public sealed class ProfilePage : PageBase
     {
         return DateTimeOffset.TryParse(iso, out var d) ? d.ToLocalTime().ToString("yyyy-MM-dd") : "";
     }
+
+    private static string OnlineLabel(string status) => status switch
+    {
+        "single" => "单人游戏中",
+        "multi" => "多人游戏中",
+        "lan" => "局域网联机中",
+        "minigame" => "小游戏中",
+        "online" => "在线",
+        _ => "离线",
+    };
 
     private static Image? AvatarFor(bool isSelf, string uname, string avatarUrl, List<JsonElement> offlineAvatars)
     {

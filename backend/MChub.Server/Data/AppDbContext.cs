@@ -41,6 +41,21 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<Announcement> Announcements => Set<Announcement>();
 
+    // v8.0 合规 / 群组 / 站内邮箱
+    public DbSet<Punishment> Punishments => Set<Punishment>();
+
+    public DbSet<IpBan> IpBans => Set<IpBan>();
+
+    public DbSet<OverseasStrike> OverseasStrikes => Set<OverseasStrike>();
+
+    public DbSet<ChatGroup> ChatGroups => Set<ChatGroup>();
+
+    public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
+
+    public DbSet<GroupMessage> GroupMessages => Set<GroupMessage>();
+
+    public DbSet<MailMessage> MailMessages => Set<MailMessage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<User>(entity =>
@@ -51,6 +66,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(u => u.Username).HasMaxLength(32);
             entity.Property(u => u.AvatarUrl).HasMaxLength(512);
             entity.Property(u => u.RegisterIp).HasMaxLength(64);
+            entity.Property(u => u.Nickname).HasMaxLength(32);
+            entity.Property(u => u.LastIp).HasMaxLength(64);
+            entity.Property(u => u.OnlineRestrictedReason).HasMaxLength(200);
+            entity.Property(u => u.RulesAcceptedVersion).HasMaxLength(32);
+            entity.Property(u => u.OnlineStatus).HasMaxLength(16);
+            entity.HasIndex(u => u.Uid);
         });
 
         modelBuilder.Entity<HiddenScore>(entity =>
@@ -165,6 +186,68 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.HasIndex(a => a.CreatedAt);
             entity.Property(a => a.Title).HasMaxLength(120);
             entity.Property(a => a.CreatedByName).HasMaxLength(32);
+        });
+
+        modelBuilder.Entity<Punishment>(entity =>
+        {
+            entity.HasIndex(p => new { p.UserId, p.CreatedAt });
+            entity.HasIndex(p => p.Level);
+            entity.Property(p => p.Level).HasMaxLength(8);
+            entity.Property(p => p.Source).HasMaxLength(16);
+            entity.Property(p => p.Reason).HasMaxLength(500);
+            entity.Property(p => p.AdminName).HasMaxLength(32);
+            entity.Property(p => p.EvidenceUrl).HasMaxLength(512);
+        });
+
+        modelBuilder.Entity<IpBan>(entity =>
+        {
+            entity.HasIndex(b => b.Ip);
+            entity.HasIndex(b => b.CreatedAt);
+            entity.Property(b => b.Ip).HasMaxLength(64);
+            entity.Property(b => b.Source).HasMaxLength(16);
+            entity.Property(b => b.Reason).HasMaxLength(500);
+            entity.Property(b => b.CreatedByName).HasMaxLength(32);
+        });
+
+        modelBuilder.Entity<OverseasStrike>(entity =>
+        {
+            entity.HasIndex(s => s.Ip).IsUnique();
+            entity.Property(s => s.Ip).HasMaxLength(64);
+        });
+
+        modelBuilder.Entity<ChatGroup>(entity =>
+        {
+            entity.HasIndex(g => g.IsPublic);
+            entity.HasIndex(g => g.OwnerId);
+            entity.Property(g => g.Name).HasMaxLength(40);
+            entity.Property(g => g.Description).HasMaxLength(200);
+        });
+
+        modelBuilder.Entity<GroupMember>(entity =>
+        {
+            entity.HasIndex(m => new { m.GroupId, m.UserId }).IsUnique();
+            entity.HasIndex(m => m.UserId);
+            entity.Property(m => m.Role).HasMaxLength(16);
+            entity.Property(m => m.MuteReason).HasMaxLength(200);
+        });
+
+        modelBuilder.Entity<GroupMessage>(entity =>
+        {
+            entity.HasIndex(m => new { m.GroupId, m.CreatedAt });
+            entity.Property(m => m.Text).HasMaxLength(2000);
+        });
+
+        modelBuilder.Entity<MailMessage>(entity =>
+        {
+            entity.HasIndex(m => new { m.ToUserId, m.CreatedAt });
+            entity.HasIndex(m => new { m.FromUserId, m.CreatedAt });
+            entity.HasIndex(m => m.FromAddress);
+            entity.HasIndex(m => m.ToAddress);
+            entity.Property(m => m.FromAddress).HasMaxLength(128);
+            entity.Property(m => m.FromName).HasMaxLength(64);
+            entity.Property(m => m.ToAddress).HasMaxLength(128);
+            entity.Property(m => m.ToName).HasMaxLength(64);
+            entity.Property(m => m.Subject).HasMaxLength(120);
         });
     }
 }

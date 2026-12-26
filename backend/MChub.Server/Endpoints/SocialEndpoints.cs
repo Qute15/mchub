@@ -24,6 +24,7 @@ public static class SocialEndpoints
                 .Where(s => s.UserId == me && ids.Contains(s.FriendUserId))
                 .ToDictionaryAsync(s => s.FriendUserId);
             var cutoff = DateTimeOffset.UtcNow.AddMinutes(-5);
+            var now = DateTimeOffset.UtcNow;
             return Results.Ok(users
                 .Select(u =>
                 {
@@ -34,7 +35,11 @@ public static class SocialEndpoints
                         u.Level,
                         u.LastSeenAt > cutoff,
                         setting?.Remark ?? string.Empty,
-                        setting?.Tag ?? "normal");
+                        setting?.Tag ?? "normal",
+                        u.Uid,
+                        Display(u),
+                        OnlineStatusOf(u, now),
+                        u.LastSeenAt);
                 })
                 .ToList());
         });
@@ -58,7 +63,10 @@ public static class SocialEndpoints
                     r.Id,
                     r.FromUserId,
                     users.TryGetValue(r.FromUserId, out var user) ? user.Username : "未知用户",
-                    r.CreatedAt))
+                    r.CreatedAt,
+                    users.TryGetValue(r.FromUserId, out var u2) ? Display(u2) : "未知用户",
+                    users.TryGetValue(r.FromUserId, out var u3) ? u3.Uid : 0,
+                    users.TryGetValue(r.FromUserId, out var u4) ? (string.IsNullOrEmpty(u4.AvatarUrl) ? null : u4.AvatarUrl) : null))
                 .ToList());
         });
 
@@ -82,11 +90,34 @@ public static class SocialEndpoints
                 return Results.Json(new { error = $"你已被禁言（剩余 {remain}），暂时不能发送好友请求。" }, statusCode: StatusCodes.Status403Forbidden);
             }
 
-            var username = (request.Username ?? string.Empty).Trim();
-            var target = await db.Users.FirstOrDefaultAsync(u => u.Username == username);
+            // v8.0：支持按 UID（纯数字或 uid:123）、系统用户名或昵称查找
+            var key = (request.Username ?? string.Empty).Trim();
+            if (key.StartsWith("uid:", StringComparison.OrdinalIgnoreCase))
+            {
+                key = key[4..].Trim();
+            }
+
+            if (key.StartsWith('#'))
+            {
+                key = key[1..].Trim();
+            }
+
+            User? target;
+            if (int.TryParse(key, out var uidKey))
+            {
+                target = await db.Users.FirstOrDefaultAsync(u => u.Uid == uidKey && u.DeletedAt == null && !u.IsSystem);
+            }
+            else
+            {
+                var lower = key.ToLowerInvariant();
+                target = await db.Users.FirstOrDefaultAsync(u =>
+                    u.DeletedAt == null && !u.IsSystem
+                    && (u.Username.ToLower() == lower || (u.Nickname != null && u.Nickname.ToLower() == lower)));
+            }
+
             if (target is null)
             {
-                return Results.NotFound(new { error = "没有找到该用户名。" });
+                return Results.NotFound(new { error = "没有找到该用户。可输入 UID、用户名或昵称。" });
             }
 
             if (target.Id == me)
@@ -216,13 +247,18 @@ public static class SocialEndpoints
 
             var friend = await db.Users.FirstOrDefaultAsync(u => u.Id == friendId);
             var cutoff = DateTimeOffset.UtcNow.AddMinutes(-5);
+            var nowTs = DateTimeOffset.UtcNow;
             return Results.Ok(new FriendDto(
                 friendId,
                 friend?.Username ?? string.Empty,
                 friend?.Level ?? 0,
                 friend?.LastSeenAt > cutoff,
                 setting.Remark,
-                setting.Tag));
+                setting.Tag,
+                friend?.Uid ?? 0,
+                friend is null ? string.Empty : Display(friend),
+                friend is null ? "" : OnlineStatusOf(friend, nowTs),
+                friend?.LastSeenAt));
         });
 
         // POST /api/friends/bulk-delete：批量删除双向 accepted 好友关系（含 FriendSetting）
@@ -328,6 +364,11 @@ public static class SocialEndpoints
                 return Results.Json(new { error = $"你已被禁言（剩余 {remain}），暂时不能发送消息。" }, statusCode: StatusCodes.Status403Forbidden);
             }
 
+            if (sender.OnlineRestricted)
+            {
+                return Results.Json(new { error = "你的在线功能已被停用（添加好友不受影响），暂时不能发送消息。" }, statusCode: StatusCodes.Status403Forbidden);
+            }
+
             if (otherUserId == me)
             {
                 return Results.BadRequest(new { error = "不能给自己发消息。" });
@@ -389,4 +430,22 @@ public static class SocialEndpoints
     private static async Task<bool> AreFriendsAsync(AppDbContext db, Guid a, Guid b)
         => await db.FriendRequests.AnyAsync(f => f.Status == "accepted"
             && ((f.FromUserId == a && f.ToUserId == b) || (f.FromUserId == b && f.ToUserId == a)));
+
+    internal static string Display(User u) => string.IsNullOrEmpty(u.Nickname) ? u.Username : u.Nickname;
+
+    /// <summary>v8.0：在线状态六态（在线 / 离线 / 单人游戏 / 多人游戏 / 局域网 / 小游戏）。</summary>
+    internal static string OnlineStatusOf(User u, DateTimeOffset now)
+    {
+        var status = (u.OnlineStatus ?? string.Empty).Trim().ToLowerInvariant();
+        if (status is "single" or "multi" or "lan" or "minigame")
+        {
+            // 30 分钟内有心跳才算“正在游戏中”
+            if (u.LastSeenAt is { } seen && now - seen <= TimeSpan.FromMinutes(30))
+            {
+                return status;
+            }
+        }
+
+        return u.LastSeenAt is { } last && now - last <= TimeSpan.FromMinutes(5) ? "online" : "offline";
+    }
 }

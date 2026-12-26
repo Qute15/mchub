@@ -1,6 +1,8 @@
 using System.Data;
 using System.Data.Common;
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using MChub.Server.Services;
 
 namespace MChub.Server.Data;
 
@@ -174,6 +176,43 @@ public static class SchemaMigrator
         ("SupportExpiresAt",
             "ALTER TABLE \"Users\" ADD COLUMN \"SupportExpiresAt\" TEXT NULL",
             "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"SupportExpiresAt\" timestamp with time zone NULL"),
+        // v8.0：UID / 昵称 / 在线限制 / 规则同意 / 最近 IP / 系统账号 / 在线状态
+        ("Uid",
+            "ALTER TABLE \"Users\" ADD COLUMN \"Uid\" INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"Uid\" integer NOT NULL DEFAULT 0"),
+        ("Nickname",
+            "ALTER TABLE \"Users\" ADD COLUMN \"Nickname\" TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"Nickname\" character varying(32) NOT NULL DEFAULT ''"),
+        ("NicknameChangedAt",
+            "ALTER TABLE \"Users\" ADD COLUMN \"NicknameChangedAt\" TEXT NULL",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"NicknameChangedAt\" timestamp with time zone NULL"),
+        ("OnlineRestricted",
+            "ALTER TABLE \"Users\" ADD COLUMN \"OnlineRestricted\" INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"OnlineRestricted\" boolean NOT NULL DEFAULT FALSE"),
+        ("OnlineRestrictedAt",
+            "ALTER TABLE \"Users\" ADD COLUMN \"OnlineRestrictedAt\" TEXT NULL",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"OnlineRestrictedAt\" timestamp with time zone NULL"),
+        ("OnlineRestrictedReason",
+            "ALTER TABLE \"Users\" ADD COLUMN \"OnlineRestrictedReason\" TEXT NULL",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"OnlineRestrictedReason\" character varying(200) NULL"),
+        ("RulesAcceptedVersion",
+            "ALTER TABLE \"Users\" ADD COLUMN \"RulesAcceptedVersion\" TEXT NULL",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"RulesAcceptedVersion\" character varying(32) NULL"),
+        ("RulesAcceptedAt",
+            "ALTER TABLE \"Users\" ADD COLUMN \"RulesAcceptedAt\" TEXT NULL",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"RulesAcceptedAt\" timestamp with time zone NULL"),
+        ("LastIp",
+            "ALTER TABLE \"Users\" ADD COLUMN \"LastIp\" TEXT NULL",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"LastIp\" character varying(64) NULL"),
+        ("IsSystem",
+            "ALTER TABLE \"Users\" ADD COLUMN \"IsSystem\" INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"IsSystem\" boolean NOT NULL DEFAULT FALSE"),
+        ("OnlineStatus",
+            "ALTER TABLE \"Users\" ADD COLUMN \"OnlineStatus\" TEXT NULL",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"OnlineStatus\" character varying(16) NULL"),
+        ("OnlineStatusAt",
+            "ALTER TABLE \"Users\" ADD COLUMN \"OnlineStatusAt\" TEXT NULL",
+            "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"OnlineStatusAt\" timestamp with time zone NULL"),
     };
 
     private static readonly (string Name, string SqliteSql, string PostgresSql)[] NewTermColumns =
@@ -194,6 +233,19 @@ public static class SchemaMigrator
         ("HandledAt",
             "ALTER TABLE \"Reports\" ADD COLUMN \"HandledAt\" TEXT NULL",
             "ALTER TABLE \"Reports\" ADD COLUMN IF NOT EXISTS \"HandledAt\" timestamp with time zone NULL"),
+        // v8.0：消息级举报
+        ("MessageId",
+            "ALTER TABLE \"Reports\" ADD COLUMN \"MessageId\" TEXT NULL",
+            "ALTER TABLE \"Reports\" ADD COLUMN IF NOT EXISTS \"MessageId\" uuid NULL"),
+        ("MessageKind",
+            "ALTER TABLE \"Reports\" ADD COLUMN \"MessageKind\" TEXT NULL",
+            "ALTER TABLE \"Reports\" ADD COLUMN IF NOT EXISTS \"MessageKind\" character varying(16) NULL"),
+        ("MessageText",
+            "ALTER TABLE \"Reports\" ADD COLUMN \"MessageText\" TEXT NULL",
+            "ALTER TABLE \"Reports\" ADD COLUMN IF NOT EXISTS \"MessageText\" text NULL"),
+        ("GroupId",
+            "ALTER TABLE \"Reports\" ADD COLUMN \"GroupId\" TEXT NULL",
+            "ALTER TABLE \"Reports\" ADD COLUMN IF NOT EXISTS \"GroupId\" uuid NULL"),
     };
 
     private static readonly (string Name, string SqliteSql, string PostgresSql)[] NewRoomColumns =
@@ -220,6 +272,13 @@ public static class SchemaMigrator
         ("ReviewNote",
             "ALTER TABLE \"TermSubmissions\" ADD COLUMN \"ReviewNote\" TEXT NULL",
             "ALTER TABLE \"TermSubmissions\" ADD COLUMN IF NOT EXISTS \"ReviewNote\" character varying(200) NULL"),
+    };
+
+    private static readonly (string Name, string SqliteSql, string PostgresSql)[] NewChatMessageColumns =
+    {
+        ("IsDeleted",
+            "ALTER TABLE \"ChatMessages\" ADD COLUMN \"IsDeleted\" INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE \"ChatMessages\" ADD COLUMN IF NOT EXISTS \"IsDeleted\" boolean NOT NULL DEFAULT FALSE"),
     };
 
     private static readonly string[] SqliteTables =
@@ -359,6 +418,121 @@ public static class SchemaMigrator
         )
         """,
         """CREATE INDEX IF NOT EXISTS "IX_Announcements_CreatedAt" ON "Announcements" ("CreatedAt")""",
+        // ---- v8.0：合规 / 群组 / 站内邮箱 ----
+        """
+        CREATE TABLE IF NOT EXISTS "Punishments" (
+            "Id" TEXT NOT NULL CONSTRAINT "PK_Punishments" PRIMARY KEY,
+            "UserId" TEXT NOT NULL,
+            "Level" TEXT NOT NULL,
+            "Reason" TEXT NOT NULL,
+            "EvidenceText" TEXT NULL,
+            "EvidenceUrl" TEXT NULL,
+            "Source" TEXT NOT NULL,
+            "AdminId" TEXT NULL,
+            "AdminName" TEXT NULL,
+            "CreatedAt" TEXT NOT NULL,
+            "ExpiresAt" TEXT NULL,
+            "RevokedAt" TEXT NULL,
+            "RevokedByAdminId" TEXT NULL,
+            "RevokeReason" TEXT NULL
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_Punishments_UserId_CreatedAt" ON "Punishments" ("UserId", "CreatedAt")""",
+        """CREATE INDEX IF NOT EXISTS "IX_Punishments_Level" ON "Punishments" ("Level")""",
+        """
+        CREATE TABLE IF NOT EXISTS "IpBans" (
+            "Id" TEXT NOT NULL CONSTRAINT "PK_IpBans" PRIMARY KEY,
+            "Ip" TEXT NOT NULL,
+            "Reason" TEXT NOT NULL,
+            "Source" TEXT NOT NULL,
+            "IsPermanent" INTEGER NOT NULL,
+            "ExpiresAt" TEXT NULL,
+            "CreatedAt" TEXT NOT NULL,
+            "CreatedByAdminId" TEXT NULL,
+            "CreatedByName" TEXT NULL,
+            "LiftedAt" TEXT NULL,
+            "LiftReason" TEXT NULL
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_IpBans_Ip" ON "IpBans" ("Ip")""",
+        """CREATE INDEX IF NOT EXISTS "IX_IpBans_CreatedAt" ON "IpBans" ("CreatedAt")""",
+        """
+        CREATE TABLE IF NOT EXISTS "OverseasStrikes" (
+            "Id" TEXT NOT NULL CONSTRAINT "PK_OverseasStrikes" PRIMARY KEY,
+            "Ip" TEXT NOT NULL,
+            "Strikes" INTEGER NOT NULL,
+            "LastUserId" TEXT NULL,
+            "FirstAt" TEXT NOT NULL,
+            "LastAt" TEXT NOT NULL,
+            "LastCountedAt" TEXT NULL
+        )
+        """,
+        """CREATE UNIQUE INDEX IF NOT EXISTS "IX_OverseasStrikes_Ip" ON "OverseasStrikes" ("Ip")""",
+        """
+        CREATE TABLE IF NOT EXISTS "ChatGroups" (
+            "Id" TEXT NOT NULL CONSTRAINT "PK_ChatGroups" PRIMARY KEY,
+            "Name" TEXT NOT NULL,
+            "Description" TEXT NOT NULL,
+            "OwnerId" TEXT NOT NULL,
+            "IsPublic" INTEGER NOT NULL,
+            "IsPlaza" INTEGER NOT NULL,
+            "MaxMembers" INTEGER NOT NULL,
+            "Announcement" TEXT NULL,
+            "AnnouncementUpdatedAt" TEXT NULL,
+            "CreatedAt" TEXT NOT NULL
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_ChatGroups_IsPublic" ON "ChatGroups" ("IsPublic")""",
+        """CREATE INDEX IF NOT EXISTS "IX_ChatGroups_OwnerId" ON "ChatGroups" ("OwnerId")""",
+        """
+        CREATE TABLE IF NOT EXISTS "GroupMembers" (
+            "Id" TEXT NOT NULL CONSTRAINT "PK_GroupMembers" PRIMARY KEY,
+            "GroupId" TEXT NOT NULL,
+            "UserId" TEXT NOT NULL,
+            "Role" TEXT NOT NULL,
+            "JoinedAt" TEXT NOT NULL,
+            "LastReadAt" TEXT NULL,
+            "DoNotDisturb" INTEGER NOT NULL,
+            "MuteUntil" TEXT NULL,
+            "MuteReason" TEXT NULL
+        )
+        """,
+        """CREATE UNIQUE INDEX IF NOT EXISTS "IX_GroupMembers_GroupId_UserId" ON "GroupMembers" ("GroupId", "UserId")""",
+        """CREATE INDEX IF NOT EXISTS "IX_GroupMembers_UserId" ON "GroupMembers" ("UserId")""",
+        """
+        CREATE TABLE IF NOT EXISTS "GroupMessages" (
+            "Id" TEXT NOT NULL CONSTRAINT "PK_GroupMessages" PRIMARY KEY,
+            "GroupId" TEXT NOT NULL,
+            "UserId" TEXT NOT NULL,
+            "Text" TEXT NOT NULL,
+            "CreatedAt" TEXT NOT NULL,
+            "IsDeleted" INTEGER NOT NULL
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_GroupMessages_GroupId_CreatedAt" ON "GroupMessages" ("GroupId", "CreatedAt")""",
+        """
+        CREATE TABLE IF NOT EXISTS "MailMessages" (
+            "Id" TEXT NOT NULL CONSTRAINT "PK_MailMessages" PRIMARY KEY,
+            "FromUserId" TEXT NULL,
+            "FromAddress" TEXT NOT NULL,
+            "FromName" TEXT NOT NULL,
+            "ToUserId" TEXT NULL,
+            "ToAddress" TEXT NOT NULL,
+            "ToName" TEXT NOT NULL,
+            "Subject" TEXT NOT NULL,
+            "Body" TEXT NOT NULL,
+            "ReplyToId" TEXT NULL,
+            "CreatedAt" TEXT NOT NULL,
+            "ReadAt" TEXT NULL,
+            "SenderDeleted" INTEGER NOT NULL,
+            "RecipientDeleted" INTEGER NOT NULL,
+            "IsSystem" INTEGER NOT NULL
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_MailMessages_ToUserId_CreatedAt" ON "MailMessages" ("ToUserId", "CreatedAt")""",
+        """CREATE INDEX IF NOT EXISTS "IX_MailMessages_FromUserId_CreatedAt" ON "MailMessages" ("FromUserId", "CreatedAt")""",
+        """CREATE INDEX IF NOT EXISTS "IX_MailMessages_FromAddress" ON "MailMessages" ("FromAddress")""",
+        """CREATE INDEX IF NOT EXISTS "IX_MailMessages_ToAddress" ON "MailMessages" ("ToAddress")""",
     };
 
     private static readonly string[] PostgresTables =
@@ -508,6 +682,128 @@ public static class SchemaMigrator
         )
         """,
         """CREATE INDEX IF NOT EXISTS "IX_Announcements_CreatedAt" ON "Announcements" ("CreatedAt")""",
+        // ---- v8.0：合规 / 群组 / 站内邮箱 ----
+        """
+        CREATE TABLE IF NOT EXISTS "Punishments" (
+            "Id" uuid NOT NULL,
+            "UserId" uuid NOT NULL,
+            "Level" character varying(8) NOT NULL,
+            "Reason" character varying(500) NOT NULL,
+            "EvidenceText" text NULL,
+            "EvidenceUrl" character varying(512) NULL,
+            "Source" character varying(16) NOT NULL,
+            "AdminId" uuid NULL,
+            "AdminName" character varying(32) NULL,
+            "CreatedAt" timestamp with time zone NOT NULL,
+            "ExpiresAt" timestamp with time zone NULL,
+            "RevokedAt" timestamp with time zone NULL,
+            "RevokedByAdminId" uuid NULL,
+            "RevokeReason" text NULL,
+            CONSTRAINT "PK_Punishments" PRIMARY KEY ("Id")
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_Punishments_UserId_CreatedAt" ON "Punishments" ("UserId", "CreatedAt")""",
+        """CREATE INDEX IF NOT EXISTS "IX_Punishments_Level" ON "Punishments" ("Level")""",
+        """
+        CREATE TABLE IF NOT EXISTS "IpBans" (
+            "Id" uuid NOT NULL,
+            "Ip" character varying(64) NOT NULL,
+            "Reason" character varying(500) NOT NULL,
+            "Source" character varying(16) NOT NULL,
+            "IsPermanent" boolean NOT NULL,
+            "ExpiresAt" timestamp with time zone NULL,
+            "CreatedAt" timestamp with time zone NOT NULL,
+            "CreatedByAdminId" uuid NULL,
+            "CreatedByName" character varying(32) NULL,
+            "LiftedAt" timestamp with time zone NULL,
+            "LiftReason" text NULL,
+            CONSTRAINT "PK_IpBans" PRIMARY KEY ("Id")
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_IpBans_Ip" ON "IpBans" ("Ip")""",
+        """CREATE INDEX IF NOT EXISTS "IX_IpBans_CreatedAt" ON "IpBans" ("CreatedAt")""",
+        """
+        CREATE TABLE IF NOT EXISTS "OverseasStrikes" (
+            "Id" uuid NOT NULL,
+            "Ip" character varying(64) NOT NULL,
+            "Strikes" integer NOT NULL,
+            "LastUserId" uuid NULL,
+            "FirstAt" timestamp with time zone NOT NULL,
+            "LastAt" timestamp with time zone NOT NULL,
+            "LastCountedAt" timestamp with time zone NULL,
+            CONSTRAINT "PK_OverseasStrikes" PRIMARY KEY ("Id")
+        )
+        """,
+        """CREATE UNIQUE INDEX IF NOT EXISTS "IX_OverseasStrikes_Ip" ON "OverseasStrikes" ("Ip")""",
+        """
+        CREATE TABLE IF NOT EXISTS "ChatGroups" (
+            "Id" uuid NOT NULL,
+            "Name" character varying(40) NOT NULL,
+            "Description" character varying(200) NOT NULL,
+            "OwnerId" uuid NOT NULL,
+            "IsPublic" boolean NOT NULL,
+            "IsPlaza" boolean NOT NULL,
+            "MaxMembers" integer NOT NULL,
+            "Announcement" text NULL,
+            "AnnouncementUpdatedAt" timestamp with time zone NULL,
+            "CreatedAt" timestamp with time zone NOT NULL,
+            CONSTRAINT "PK_ChatGroups" PRIMARY KEY ("Id")
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_ChatGroups_IsPublic" ON "ChatGroups" ("IsPublic")""",
+        """CREATE INDEX IF NOT EXISTS "IX_ChatGroups_OwnerId" ON "ChatGroups" ("OwnerId")""",
+        """
+        CREATE TABLE IF NOT EXISTS "GroupMembers" (
+            "Id" uuid NOT NULL,
+            "GroupId" uuid NOT NULL,
+            "UserId" uuid NOT NULL,
+            "Role" character varying(16) NOT NULL,
+            "JoinedAt" timestamp with time zone NOT NULL,
+            "LastReadAt" timestamp with time zone NULL,
+            "DoNotDisturb" boolean NOT NULL,
+            "MuteUntil" timestamp with time zone NULL,
+            "MuteReason" character varying(200) NULL,
+            CONSTRAINT "PK_GroupMembers" PRIMARY KEY ("Id")
+        )
+        """,
+        """CREATE UNIQUE INDEX IF NOT EXISTS "IX_GroupMembers_GroupId_UserId" ON "GroupMembers" ("GroupId", "UserId")""",
+        """CREATE INDEX IF NOT EXISTS "IX_GroupMembers_UserId" ON "GroupMembers" ("UserId")""",
+        """
+        CREATE TABLE IF NOT EXISTS "GroupMessages" (
+            "Id" uuid NOT NULL,
+            "GroupId" uuid NOT NULL,
+            "UserId" uuid NOT NULL,
+            "Text" character varying(2000) NOT NULL,
+            "CreatedAt" timestamp with time zone NOT NULL,
+            "IsDeleted" boolean NOT NULL,
+            CONSTRAINT "PK_GroupMessages" PRIMARY KEY ("Id")
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_GroupMessages_GroupId_CreatedAt" ON "GroupMessages" ("GroupId", "CreatedAt")""",
+        """
+        CREATE TABLE IF NOT EXISTS "MailMessages" (
+            "Id" uuid NOT NULL,
+            "FromUserId" uuid NULL,
+            "FromAddress" character varying(128) NOT NULL,
+            "FromName" character varying(64) NOT NULL,
+            "ToUserId" uuid NULL,
+            "ToAddress" character varying(128) NOT NULL,
+            "ToName" character varying(64) NOT NULL,
+            "Subject" character varying(120) NOT NULL,
+            "Body" text NOT NULL,
+            "ReplyToId" uuid NULL,
+            "CreatedAt" timestamp with time zone NOT NULL,
+            "ReadAt" timestamp with time zone NULL,
+            "SenderDeleted" boolean NOT NULL,
+            "RecipientDeleted" boolean NOT NULL,
+            "IsSystem" boolean NOT NULL,
+            CONSTRAINT "PK_MailMessages" PRIMARY KEY ("Id")
+        )
+        """,
+        """CREATE INDEX IF NOT EXISTS "IX_MailMessages_ToUserId_CreatedAt" ON "MailMessages" ("ToUserId", "CreatedAt")""",
+        """CREATE INDEX IF NOT EXISTS "IX_MailMessages_FromUserId_CreatedAt" ON "MailMessages" ("FromUserId", "CreatedAt")""",
+        """CREATE INDEX IF NOT EXISTS "IX_MailMessages_FromAddress" ON "MailMessages" ("FromAddress")""",
+        """CREATE INDEX IF NOT EXISTS "IX_MailMessages_ToAddress" ON "MailMessages" ("ToAddress")""",
     };
 
     private static void MigrateSqlite(AppDbContext db, ILogger? logger)
@@ -537,11 +833,14 @@ public static class SchemaMigrator
         MigrateSqliteColumns(db, "Reports", NewReportColumns, logger);
         MigrateSqliteColumns(db, "Rooms", NewRoomColumns, logger);
         MigrateSqliteColumns(db, "TermSubmissions", NewSubmissionColumns, logger);
+        MigrateSqliteColumns(db, "ChatMessages", NewChatMessageColumns, logger);
 
         foreach (var sql in SqliteTables)
         {
             ExecuteRaw(db, sql, "SQLite", logger);
         }
+
+        BackfillV8(db, logger);
     }
 
     private static void MigratePostgres(AppDbContext db, ILogger? logger)
@@ -571,9 +870,130 @@ public static class SchemaMigrator
             ExecuteRaw(db, column.PostgresSql, "PostgreSQL", logger);
         }
 
+        foreach (var column in NewChatMessageColumns)
+        {
+            ExecuteRaw(db, column.PostgresSql, "PostgreSQL", logger);
+        }
+
         foreach (var sql in PostgresTables)
         {
             ExecuteRaw(db, sql, "PostgreSQL", logger);
+        }
+
+        BackfillV8(db, logger);
+    }
+
+    /// <summary>v8.0 数据回填：补齐 Uid / Nickname / LastIp，创建 MD3官方 系统账号与交友广场大群并让所有玩家入群（幂等）。</summary>
+    private static void BackfillV8(AppDbContext db, ILogger? logger)
+    {
+        try
+        {
+            var changed = false;
+
+            // 1) 旧用户 Uid 从 1 起按注册时间补齐；昵称默认=用户名；LastIp 默认=注册 IP
+            // SQLite 不支持 DateTimeOffset 的 ORDER BY：先取回内存再排序。
+            var unassigned = db.Users.Where(u => u.Uid == 0 && !u.IsSystem).ToList().OrderBy(u => u.CreatedAt).ToList();
+            if (unassigned.Count > 0)
+            {
+                // EF Core + SQLite 不翻译 DefaultIfEmpty(0).Max()：用可空 Max() 再兜底。
+                var maxUid = db.Users.Select(u => (int?)u.Uid).Max() ?? 0;
+                foreach (var u in unassigned)
+                {
+                    u.Uid = ++maxUid;
+                    if (string.IsNullOrWhiteSpace(u.Nickname)) u.Nickname = u.Username;
+                    if (string.IsNullOrWhiteSpace(u.LastIp)) u.LastIp = u.RegisterIp;
+                    changed = true;
+                }
+            }
+            foreach (var u in db.Users.Where(u => u.Nickname == "" && !u.IsSystem).ToList())
+            {
+                u.Nickname = u.Username;
+                changed = true;
+            }
+
+            // 2) MD3官方 系统账号
+            var official = db.Users.FirstOrDefault(u => u.IsSystem && u.Username == OfficialAccount.Username);
+            if (official is null)
+            {
+                official = new User
+                {
+                    Email = OfficialAccount.Email,
+                    Username = OfficialAccount.Username,
+                    Nickname = OfficialAccount.DisplayName,
+                    PasswordHash = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+                    PasswordSalt = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
+                    Uid = 0,
+                    IsSystem = true,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    LastSeenAt = DateTimeOffset.UtcNow,
+                };
+                db.Users.Add(official);
+                db.SaveChanges();
+                changed = true;
+            }
+            else if (string.IsNullOrWhiteSpace(official.Nickname))
+            {
+                official.Nickname = OfficialAccount.DisplayName;
+                changed = true;
+            }
+
+            // 3) 交友广场大群 + 全员入群（默认免打扰）
+            var plaza = db.ChatGroups.FirstOrDefault(g => g.IsPlaza);
+            if (plaza is null)
+            {
+                plaza = new ChatGroup
+                {
+                    Name = OfficialAccount.PlazaName,
+                    Description = "MChub 交友广场大群，所有玩家默认加入（默认免打扰）。",
+                    OwnerId = official.Id,
+                    IsPublic = true,
+                    IsPlaza = true,
+                    MaxMembers = 1000000,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                };
+                db.ChatGroups.Add(plaza);
+                db.SaveChanges();
+            }
+
+            var memberIds = db.GroupMembers.Where(m => m.GroupId == plaza.Id).Select(m => m.UserId).ToHashSet();
+            var userIds = db.Users.Where(u => !u.IsSystem).Select(u => u.Id).ToList();
+            var added = 0;
+            // 群主（官方账号）作为 owner 成员
+            if (!memberIds.Contains(official.Id))
+            {
+                db.GroupMembers.Add(new GroupMember
+                {
+                    GroupId = plaza.Id,
+                    UserId = official.Id,
+                    Role = "owner",
+                    JoinedAt = DateTimeOffset.UtcNow,
+                    DoNotDisturb = true,
+                });
+                added++;
+            }
+            foreach (var uid in userIds)
+            {
+                if (memberIds.Contains(uid)) continue;
+                db.GroupMembers.Add(new GroupMember
+                {
+                    GroupId = plaza.Id,
+                    UserId = uid,
+                    Role = "member",
+                    JoinedAt = DateTimeOffset.UtcNow,
+                    DoNotDisturb = true,
+                });
+                added++;
+            }
+
+            if (changed || added > 0)
+            {
+                db.SaveChanges();
+                logger?.LogInformation("v8.0 回填完成：Uid/昵称补齐 {Changed} 项，交友广场新增成员 {Added}。", changed, added);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "v8.0 回填失败（已忽略，继续启动）。");
         }
     }
 

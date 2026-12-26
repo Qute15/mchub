@@ -282,3 +282,47 @@ et11.0-windows WinForms，ProjectReference MChub.Core；输出 MChub.exe，自�
 - 验证：本地 dotnet build 0 错误；_setup/deploy-v72.ps1 部署后 systemd mchub-api active、/api/health 200、根路径 200、8099 与 8100 均在监听；_setup/admin-api-test.py 63 项断言 55 PASS，其余 9 项为测试脚本断言口径问题（撤销码取错列表、设定分数 160 超上限 0~150、+15 在 150 封顶、201 被当失败、测试用户本身有两条通知所以未读为 1 等），产品行为核对符合设计；测试数据已清理并重启服务解除限流。
 - 客户端联调：v7.2 壳登录 deploy1 成功 → 邮箱页显示管理站发布的公告「MChub 原生版 v7.2 上线公告」（期间修复 ChannelPages.cs:69 公告 {items} 解析问题）；重新发布 G:\mchub\mchub\MChub.exe（115,542,122 bytes，sha256 4c6979ae4a3bfb159fb91fe73dc468048bb3d7738a5317932b2d8f6b54899292），归档 D:\Users\LHJ20\Desktop\MChub\MChub v7.2.exe，versions.json 已更新。
 - **GitHub 发布结果（2026-12-26）**：main 提交 8457c3e（v7.2：管理员管理站 + 客户端邮箱公告通知，28 files changed，+4156/-30）；标签 v7.2（指向 8457c3e）；Release <https://github.com/md3team/mchub/releases/tag/v7.2>，资产：MChub.v7.2.exe（115,542,122 bytes）、MChub.v5.0.pdf、MChub.v5.4.pdf。
+
+---
+
+## 16. v8.0.0（2026-12-27）：阶段一 —— S1 收尾 + 处罚与合规 + 社交基础
+
+> 背景：用户要求「做 MChub 开发计划 2 的第二阶段开发」（m10072：「对我提问，直到完全理解意思并进行开发」）。经 3 轮问答确认：按三阶段推进（阶段一 = S1 收尾 + 处罚与合规 + 社交基础；阶段二 = 成长与玩法 + 联机与叠加页；阶段三 = 后台与多端），四段式版本号，本轮阶段一发布 **v8.0.0**，#3 家长控制暂不做，公开群/站内邮箱/群组/真 P2P/真叠加层/贴吧+MC 新闻/TOTP 等按确认结论分批落地（P1/P2 细则下一轮再问）。
+
+### 16.1 S1 收尾
+- Issue 台账：#1、#2、#4、#5 在 GitHub 留言并关闭（已在 v7.0–v7.2 实现）；#3 家长控制留 open 并注明「待细化方案后开发」；#6 已关闭。
+- README 重写为 v8.0.0 原生架构（WinForms 原生客户端 + ASP.NET Core 后端 + 独立管理站；构建/发布/部署命令；v6.3 WebView2 描述移除）。
+- 版本号：`core.js` APP_VERSION、`MainForm.AppVersion`、`ShellParts`、`AboutPage`、`SettingsPage` 统一为 `v8.0.0`（四段式）；发布脚本继续读 `wwwroot/js/core.js` 的 APP_VERSION。
+- NeoForge 安装源：`NeoForgeInstaller` 官方 maven 失败时自动回退镜像源（官方 + 镜像双源）。
+- 管理站来源 IP 白名单：`/opt/mchub/admin-allowlist.json`（`{"items":["1.2.3.4"],"enabled":true}`；文件不存在/空列表时不启用）；管理站「安全 · IP 白名单」页签可增删并保存（`/api/admin/allowlist`），管理员登录、审计日志记录客户端 IP。
+- 服务端数据库定时备份：`/opt/mchub/backup-db.sh`（sqlite3 在线 backup + gzip，保留 14 份）+ root crontab `0 4 * * *` 每日自动执行；备份目录 `/opt/mchub/backups/`。
+
+### 16.2 处罚与合规（后端）
+- 新表/字段（Entities / AppDbContext / SchemaMigrator，SQLite/PostgreSQL 双迁移）：
+  - `Users` 增加 `Uid`（注册递增，唯一展示号）、`Nickname`（可改昵称，2–16 字，全局唯一不区分大小写，30 天限改 1 次）、`NicknameChangedAt`、`OnlineRestricted`/`OnlineRestrictedAt`/`OnlineRestrictedReason`、`RulesAcceptedVersion`/`RulesAcceptedAt`、`LastIp`、`IsSystem`、`OnlineStatus`/`OnlineStatusAt`。
+  - `ChatMessages.IsDeleted`；`Reports` 增加 `MessageId`/`MessageKind`/`MessageText`/`GroupId`。
+  - 新表：`Punishments`、`IpBans`、`OverseasStrikes`、`ChatGroups`、`GroupMembers`、`GroupMessages`、`MailMessages`。
+  - `SchemaMigrator.BackfillV8`：旧用户按注册时间补 `Uid` 1..N、`Nickname = Username`、`LastIp = RegisterIp`；创建系统账号「MD3官方」（Uid 0，`md3-0@mchub.local`）与「交友广场」全员群（全员默认加入、免打扰，群主 MD3官方）。
+- 新服务：`GeoIp`（ip2region 离线库 `Data/ip2region_v4.xdb` 11MB，内网/回环豁免）、`LegalContent`（《MD3 MChub 社区规则》《MD3 MChub 隐私协议》2026-12-26 版）、`Compliance`（A/B/C/D 四级处罚：A 永久封号+留档，B 停用在线功能（加好友除外）累计 2 次自动升 A，C 临时禁言 1/7/30 天/永久，D 警告累计 3 次自动转 C（默认 1 天）；撤销处罚后重算状态；IP 封禁自动触发（同 IP 关联账号 2 个 A 或 3 个 B；短时请求过多临时封 15 分钟）；境外 IP 三振（1 次警告 → 2 次停用在线功能 → 3 次 A 类封号并封 IP）；系统审计）、`OfficialAccount`、`AccountDeletion`（清除数据 / 永久注销两种）、`IpRateLimiter`（公开 API 200 次/分钟/IP）。
+- 新端点：`/api/legal`、`/api/me/rules/accept`、`/api/me/punishments`、`/api/me/nickname`、`/api/me/online-status`、`/api/me/delete`、`/api/users/find`、`/api/groups*`（列表/详情/创建/加入/退出/解散/成员/角色/禁言/解除/转让/公告/群聊/已读/免打扰）、`/api/mail*`（收件箱/发件箱/未读/发信/已读/全部已读/删除）、`/api/reports/message`、`/api/admin/punishments`（处罚/撤销）、`/api/admin/ip-bans`、`/api/admin/official-mail`（申诉邮件列表/回复）、`/api/admin/users/{id}/notify`、`/api/admin/allowlist`。
+- 改动：`AuthEndpoints`（注册分配 Uid/昵称、登录校验封禁/注销/在线限制、记录 LastIp、境外判定、规则同意、`/api/me` 返回新字段）、`ProfileEndpoints`（按 UID/用户名/昵称查主页、六态在线状态）、`SocialEndpoints`（在线状态、消息发送前在线功能停用检查、举报消息）、`AdminConsoleEndpoints`（用户搜索支持 UID/昵称、处罚/IP 封禁/申诉邮件/删消息等）、`Program.cs`（公开端口限流、IP 记录、允许名单中间件）。
+- 管理站前端（`admin/admin.js`、`admin/index.html`）：新增「处罚与合规」页签（处罚/撤销、IP 封禁增删、官方邮箱申诉回复、用户站内通知、举报处理勾选「同时删除违规消息」）、「安全 · IP 白名单」页签、用户详情显示 UID/昵称/在线限制/处罚记录。
+
+### 16.3 社交基础（客户端 v8.0.0）
+- 侧栏「游戏频道」改为：邮箱 / 贴吧 / 社交 / MC 新闻（`ShellParts.NavSidebar`；贴吧、MC 新闻为占位页，P2 实装）。
+- 账号与规则：`AuthUser` 增加 Uid/Nickname/OnlineRestricted/IsMuted/RulesAccepted；启动页底部显示「昵称 #UID」；登录后若未同意当前版本规则 → 弹出 `RulesDialog`（社区规则 + 隐私协议 两个页签，必须勾选「我已阅读并同意」后「同意并继续」）；拒绝则退出登录；设置页与账号菜单提供「查看社区规则与隐私协议」。
+- 在线状态：`AppState.ReportOnlineStatusAsync()` 每 35s 上报（游戏运行中 → single，否则空），服务端 30 分钟内显示 single/multi/lan/minigame，5 分钟内 online，否则 offline；好友列表与个人主页显示。
+- 个人主页（ProfilePage）：按 UID / 用户名 / 昵称搜索；展示 昵称、@用户名、#UID、等级/经验、Support、注册时间、签名、在线状态。
+- 设置页（SettingsPage）：账号卡显示 `昵称 #UID Lv`；新增「昵称与 UID」卡（保存昵称 → POST /api/me/nickname → 刷新资料）、「注销账号」卡（清除所有数据 / 永久注销，二次确认 + 密码验证）；修复账号卡头部与注销卡布局。
+- 新 `Pages/MailPage.cs`：完整站内邮箱 —— 收件箱 / 发件箱 / 写邮件 / 系统公告与通知 四个页签；显示我的邮箱 `md3-<UID>@mchub.local` 与官方地址 `md3-0@mchub.local`；发信（给 UID / `md3-N@mchub.local` / 官方）、回复、标为已读、全部已读、删除；公告与通知页签含未读数。
+- `Pages/FriendsPage.cs`：保留好友与私聊，新增「群组」页签 —— 我的群组 / 发现公开群 / 创建群组 / 刷新；群详情（成员、身份、免打扰开关、群公告、群主/管理员管理：设管理员、禁言、踢人、转让、解散）；群聊消息发送与轮询；群聊发送「【我 #1】12-27 00:14 大家好，这是 deploy1 从 MChub v8.0.0 群聊发的第一条消息。」已实测显示。
+- 私聊消息/群聊消息支持举报（`/api/reports/message`）；被禁言时拦截发言并提示；在线功能停用时拦截发消息但允许加好友。
+- `ChannelPages.cs` 重写：贴吧 / 交友广场（占位） / MC 新闻（占位）。
+
+### 16.4 部署与验证
+- 部署：`_setup/deploy-v80.ps1`（上传 `_setup/mchub-v80.tar`、`backup-db.sh` → `/tmp`；生成/沿用证书；升级前 sqlite3 备份；systemctl stop → 覆盖 `/opt/mchub`（含 admin、data/ip2region_v4.xdb）→ 清理旧 wwwroot 静态 → start → 健康检查 8099/8100 → 安装备份定时任务）。
+- 首次部署时 `BackfillV8` 中 `db.Users.Select(u => u.Uid).DefaultIfEmpty(0).Max()` 无法翻译成 SQL（被 try/catch 吞掉，导致 Uid/Nickname 未回填）→ 改为 `(int?)u.Uid` 可空 Max + `?? 0`；清理 2 个旧测试账号后重新部署，回填成功：7 个旧用户 Uid 1..7、MD3官方 Uid 0（IsSystem）、交友广场群成员 8（群主 MD3官方）。
+- 线上核对：8099 与 8100 监听正常；`/api/legal`、`/api/me`、`/api/groups`、`/api/mail`、`/api/admin/allowlist` 等返回正确；`/opt/mchub/backups/` 有升级前备份与首次定时备份（gz ~20KB）。
+- 自动化验证：`dotnet build` 0 错误；`dotnet test` 96 通过；本地干净库（`ConnectionStrings__Default=Data Source=G:\mchub\_setup\v8test.db`，端口 5090）运行 `_setup/v8-api-test.py` **81/81 PASS**（覆盖：健康检查/规则文本/注册 UID 递增+默认昵称/规则同意/改名唯一性与 30 天限制/搜索 UID·昵称/公开主页/交友广场全员群/群创建/站内邮箱收发已读回复官方信/好友请求按 UID/在线状态/私聊与举报/管理员登录与用户详情/处罚与撤销/自动升级 B→A/D→C/封禁与登录限制/在线功能停用/举报删消息/IP 封禁增删查/官方邮件回复/审计日志/自注销）。
+- 真机验证（G:\mchub\mchub\MChub.exe，v8.0.0）：规则弹窗（未同意时）→ 勾选同意 → 启动页（deploy1 #1，v8.0.0）；邮箱页（收件箱空态、系统公告与通知：v7.2 上线公告）；社交页 → 群组 → 进入交友广场（8 人、群主 MD3官方 #0）→ 发送群聊消息成功并显示；设置页（账号卡 `deploy1 #1 Lv.1`、昵称与 UID、社区规则入口、注销账号）正常。
+- 桌面壳发布：`_setup/publish-release.ps1 -Publish` → `G:\mchub\mchub\MChub.exe` 115,612,778 bytes，sha256 `fa9f6270ed0d…`；归档 `D:\Users\LHJ20\Desktop\MChub\MChub v8.0.0.exe`（含时间戳副本）与 `versions.json` 更新；重启后 v8.0.0 正常运行。

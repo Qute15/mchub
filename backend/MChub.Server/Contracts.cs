@@ -9,7 +9,21 @@ public sealed record LoginRequest(string Email, string Password);
 
 public sealed record RefreshRequest(string RefreshToken);
 
-public sealed record UserDto(Guid Id, string Email, string Username, int Level, int Experience, bool IsSupport, string? AvatarUrl, DateTimeOffset CreatedAt, bool IsAdmin = false)
+public sealed record UserDto(
+    Guid Id,
+    string Email,
+    string Username,
+    int Level,
+    int Experience,
+    bool IsSupport,
+    string? AvatarUrl,
+    DateTimeOffset CreatedAt,
+    bool IsAdmin = false,
+    int Uid = 0,
+    string Nickname = "",
+    bool OnlineRestricted = false,
+    bool IsMuted = false,
+    bool RulesAccepted = false)
 {
     public static UserDto From(User user)
         => new(
@@ -21,16 +35,38 @@ public sealed record UserDto(Guid Id, string Email, string Username, int Level, 
             MChub.Server.Services.AccountState.IsSupportActive(user, DateTimeOffset.UtcNow),
             string.IsNullOrEmpty(user.AvatarUrl) ? null : user.AvatarUrl,
             user.CreatedAt,
-            MChub.Server.Services.AdminConfig.IsAdmin(user));
+            MChub.Server.Services.AdminConfig.IsAdmin(user),
+            user.Uid,
+            string.IsNullOrEmpty(user.Nickname) ? user.Username : user.Nickname,
+            user.OnlineRestricted,
+            MChub.Server.Services.AccountState.IsMutedActive(user, DateTimeOffset.UtcNow),
+            user.RulesAcceptedVersion == MChub.Server.Services.LegalContent.Version);
 }
 
 public sealed record AuthResponse(string AccessToken, string RefreshToken, UserDto User);
 
-public sealed record FriendDto(Guid Id, string Username, int Level, bool Online, string Remark, string Tag);
+public sealed record FriendDto(
+    Guid Id,
+    string Username,
+    int Level,
+    bool Online,
+    string Remark,
+    string Tag,
+    int Uid = 0,
+    string Nickname = "",
+    string OnlineStatus = "",
+    DateTimeOffset? LastSeenAt = null);
 
 public sealed record FriendRequestCreate(string Username);
 
-public sealed record FriendRequestDto(Guid Id, Guid FromUserId, string FromUsername, DateTimeOffset CreatedAt);
+public sealed record FriendRequestDto(
+    Guid Id,
+    Guid FromUserId,
+    string FromUsername,
+    DateTimeOffset CreatedAt,
+    string? FromNickname = null,
+    int FromUid = 0,
+    string? FromAvatarUrl = null);
 
 public sealed record MessageCreate(string Text);
 
@@ -110,4 +146,8 @@ public sealed record PublicProfileDto(
     string? AvatarUrl,
     string Signature,
     DateTimeOffset CreatedAt,
-    IReadOnlyList<OfflineAvatarDto> OfflineAvatars);
+    IReadOnlyList<OfflineAvatarDto> OfflineAvatars,
+    int Uid = 0,
+    string Nickname = "",
+    string OnlineStatus = "",
+    DateTimeOffset? LastSeenAt = null);

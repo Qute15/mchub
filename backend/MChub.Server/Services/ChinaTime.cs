@@ -15,4 +15,8 @@ public static class ChinaTime
         => new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), UtcOffset).ToUniversalTime();
 
     public static DateTimeOffset StartOfNextDayUtc(DateOnly date) => StartOfDayUtc(date.AddDays(1));
+
+    /// <summary>按北京时间格式化时间（用于通知正文、公告等展示）。</summary>
+    public static string Format(DateTimeOffset time, string format = "yyyy-MM-dd HH:mm")
+        => (time.ToUniversalTime() + UtcOffset).ToString(format);
 }

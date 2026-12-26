@@ -81,6 +81,9 @@ public static class AdminConsoleEndpoints
             AdminLoginLimiter.RecordSuccess(ip);
             SupportLifecycle.Normalize(user, now);
             user!.LastSeenAt = now;
+            user.LastIp = ip;
+            // v8.0：管理员每次登录管理站都留痕（IP、账号、时间；记录不可删除）
+            AdminAudit.Add(db, user, "admin.login", "admin", user.Id.ToString(), user.Username, "登录管理站", $"IP={ip}; UA={context.Request.Headers.UserAgent.ToString()}");
             await db.SaveChangesAsync();
 
             var refresh = new RefreshToken
@@ -142,8 +145,11 @@ public static class AdminConsoleEndpoints
             var keyword = (q ?? string.Empty).Trim();
             if (keyword.Length > 0)
             {
+                var uidKey = int.TryParse(keyword, out var parsedUid) && parsedUid > 0 ? parsedUid : -1;
                 query = query.Where(u => u.Username.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                                         || u.Email.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+                                         || u.Email.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                                         || (u.Nickname ?? string.Empty).Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                                         || (uidKey > 0 && u.Uid == uidKey));
             }
 
             var mode = (filter ?? "all").Trim().ToLowerInvariant();
@@ -216,7 +222,18 @@ public static class AdminConsoleEndpoints
                 .Select(a => new AdminScoreAdjustmentDto(a.Id, a.AdminName, a.Mode, a.OldScore, a.NewScore, a.Delta, a.Reason, a.CreatedAt))
                 .ToList();
 
-            return Results.Ok(new AdminUserDetailResponse(dto, friends, audit, adjustments));
+            // v8.0：处罚记录（compliance 统一处罚表）
+            var punishments = (await db.Punishments.AsNoTracking()
+                    .Where(p => p.UserId == id)
+                    .ToListAsync())
+                .OrderByDescending(p => p.CreatedAt)
+                .Select(p => new AdminPunishmentDto(
+                    p.Id, p.UserId, p.Level, Compliance.LevelTitle(p.Level), p.Reason, p.EvidenceText, p.EvidenceUrl,
+                    p.Source, Compliance.SourceLabel(p.Source), p.CreatedAt, p.ExpiresAt, p.RevokedAt, p.RevokeReason,
+                    p.AdminName, Compliance.IsPunishmentActive(p, now)))
+                .ToList();
+
+            return Results.Ok(new AdminUserDetailResponse(dto, friends, audit, adjustments, punishments));
         });
 
         // POST /api/admin/users/{id}/ban
@@ -693,6 +710,31 @@ public static class AdminConsoleEndpoints
             report.HandledByAdminId = admin!.Id;
             report.HandledAt = now;
 
+            // v8.0：消息级举报 —— 处理时可同时删除被举报的消息（私聊或群聊）
+            if (action == "handled" && request.DeleteMessage == true && report.MessageId is { } msgId)
+            {
+                if (string.Equals(report.MessageKind, "direct", StringComparison.OrdinalIgnoreCase))
+                {
+                    var msg = await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == msgId);
+                    if (msg is not null && !msg.IsDeleted)
+                    {
+                        msg.IsDeleted = true;
+                        msg.Text = "【该消息因违规已被管理员删除】";
+                        extra.Add("已删除被举报的私聊消息");
+                    }
+                }
+                else if (string.Equals(report.MessageKind, "group", StringComparison.OrdinalIgnoreCase))
+                {
+                    var gmsg = await db.GroupMessages.FirstOrDefaultAsync(m => m.Id == msgId);
+                    if (gmsg is not null && !gmsg.IsDeleted)
+                    {
+                        gmsg.IsDeleted = true;
+                        gmsg.Text = "【该消息因违规已被管理员删除】";
+                        extra.Add("已删除被举报的群聊消息");
+                    }
+                }
+            }
+
             var handledResult = action == "handled";
             var body = handledResult
                 ? $"你提交的举报已处理：{note}" + (extra.Count > 0 ? $"（已对被举报人：{string.Join("、", extra)}）" : string.Empty)
@@ -994,7 +1036,16 @@ public static class AdminConsoleEndpoints
             u.DeletedAt is not null, u.DeletedAt,
             u.CreatedAt, u.LastSeenAt, u.RegisterIp,
             AdminConfig.IsAdmin(u), friendCount, reportCount,
-            string.IsNullOrEmpty(u.AvatarUrl) ? null : u.AvatarUrl);
+            string.IsNullOrEmpty(u.AvatarUrl) ? null : u.AvatarUrl,
+            u.Uid,
+            string.IsNullOrEmpty(u.Nickname) ? u.Username : u.Nickname,
+            u.OnlineRestricted,
+            u.OnlineRestrictedReason,
+            u.OnlineRestrictedAt,
+            u.LastIp,
+            u.OnlineRestricted,
+            u.RulesAcceptedAt,
+            u.RulesAcceptedVersion);
 
     private static AdminReportDto ToReportDto(Report r, Dictionary<Guid, string> names)
         => new(
@@ -1009,7 +1060,11 @@ public static class AdminConsoleEndpoints
             r.CreatedAt,
             r.HandledAt,
             r.HandleNote,
-            r.HandledByAdminId is { } aid ? names.GetValueOrDefault(aid, "（管理员）") : null);
+            r.HandledByAdminId is { } aid ? names.GetValueOrDefault(aid, "（管理员）") : null,
+            r.MessageId,
+            r.MessageKind,
+            r.MessageText,
+            r.GroupId);
 
     private static async Task ApplyBanAsync(AppDbContext db, User target, int? days, string reason, DateTimeOffset now)
     {

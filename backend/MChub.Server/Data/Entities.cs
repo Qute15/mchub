@@ -59,6 +59,40 @@ public sealed class User
 
     /// <summary>Support 到期时间；为空且 IsSupport=true 表示永久 Support。</summary>
     public DateTimeOffset? SupportExpiresAt { get; set; }
+
+    // ---------- v8.0：UID / 昵称 / 合规 / 在线状态 ----------
+
+    /// <summary>唯一数字 UID（从 1 起递增；系统官方账号为 0）。</summary>
+    public int Uid { get; set; }
+
+    /// <summary>玩家可改昵称（2–16 字，与所有用户名/昵称全局唯一，不区分大小写）；默认等于 Username。</summary>
+    public string Nickname { get; set; } = string.Empty;
+
+    /// <summary>上次修改昵称的时间（30 天限改 1 次）。</summary>
+    public DateTimeOffset? NicknameChangedAt { get; set; }
+
+    /// <summary>B 类处罚：停用在线功能（加好友除外）。</summary>
+    public bool OnlineRestricted { get; set; }
+
+    public DateTimeOffset? OnlineRestrictedAt { get; set; }
+
+    public string? OnlineRestrictedReason { get; set; }
+
+    /// <summary>已同意的社区规则/隐私协议版本。</summary>
+    public string? RulesAcceptedVersion { get; set; }
+
+    public DateTimeOffset? RulesAcceptedAt { get; set; }
+
+    /// <summary>最近一次登录/注册的客户端 IP（用于同 IP 关联账号处罚与 IP 封禁判定）。</summary>
+    public string? LastIp { get; set; }
+
+    /// <summary>系统官方账号（如「MD3官方」）：不可登录、不出现在用户列表。</summary>
+    public bool IsSystem { get; set; }
+
+    /// <summary>客户端上报的在线状态：single / multi / lan / minigame；空 = 仅在线。</summary>
+    public string? OnlineStatus { get; set; }
+
+    public DateTimeOffset? OnlineStatusAt { get; set; }
 }
 
 public sealed class RefreshToken
@@ -101,6 +135,9 @@ public sealed class ChatMessage
     public DateTimeOffset SentAt { get; set; } = DateTimeOffset.UtcNow;
 
     public DateTimeOffset? ReadAt { get; set; }
+
+    /// <summary>v8.0：被管理员删除（举报处理时删消息）；仅对双方保留占位，不再返回原文。</summary>
+    public bool IsDeleted { get; set; }
 }
 
 public sealed class Report
@@ -125,6 +162,16 @@ public sealed class Report
     public Guid? HandledByAdminId { get; set; }
 
     public DateTimeOffset? HandledAt { get; set; }
+
+    // ---------- v8.0：消息级举报 ----------
+    public Guid? MessageId { get; set; }
+
+    /// <summary>chat / group；为空表示旧版用户举报。</summary>
+    public string? MessageKind { get; set; }
+
+    public string? MessageText { get; set; }
+
+    public Guid? GroupId { get; set; }
 }
 
 /// <summary>联机房间；Mode = friend（仅好友）/ public（大厅公开）/ password（暗号）。</summary>
@@ -387,4 +434,184 @@ public sealed class Announcement
     public string CreatedByName { get; set; } = string.Empty;
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+// ======================= v8.0：合规（处罚 / IP 封禁 / 境外三振） =======================
+
+/// <summary>处罚记录：Level = A / B / C / D；Source = admin（管理员）/ overseas（境外三振）/ auto-b（B 累计两次升 A）/ auto-d（D 累计三次转 C）。</summary>
+public sealed class Punishment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid UserId { get; set; }
+
+    public string Level { get; set; } = "D";
+
+    public string Reason { get; set; } = string.Empty;
+
+    public string? EvidenceText { get; set; }
+
+    /// <summary>证据图片地址（例如 /punish-evidence/xxx.png）。</summary>
+    public string? EvidenceUrl { get; set; }
+
+    public string Source { get; set; } = "admin";
+
+    public Guid? AdminId { get; set; }
+
+    public string? AdminName { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>C 类禁言的到期时间；为空表示永久禁言。</summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
+
+    public DateTimeOffset? RevokedAt { get; set; }
+
+    public Guid? RevokedByAdminId { get; set; }
+
+    public string? RevokeReason { get; set; }
+}
+
+/// <summary>IP 封禁（永久或临时）。</summary>
+public sealed class IpBan
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public string Ip { get; set; } = string.Empty;
+
+    public string Reason { get; set; } = string.Empty;
+
+    /// <summary>admin = 管理员手动；auto-punish = 同 IP 关联账号累计处罚；overseas = 境外三振第三次；rate = 短时请求过多。</summary>
+    public string Source { get; set; } = "admin";
+
+    public bool IsPermanent { get; set; } = true;
+
+    public DateTimeOffset? ExpiresAt { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public Guid? CreatedByAdminId { get; set; }
+
+    public string? CreatedByName { get; set; }
+
+    public DateTimeOffset? LiftedAt { get; set; }
+
+    public string? LiftReason { get; set; }
+}
+
+/// <summary>境外 IP 三振计数（同一 IP 累计；12 小时内最多计 1 次）。</summary>
+public sealed class OverseasStrike
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public string Ip { get; set; } = string.Empty;
+
+    public int Strikes { get; set; }
+
+    public Guid? LastUserId { get; set; }
+
+    public DateTimeOffset FirstAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public DateTimeOffset LastAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public DateTimeOffset? LastCountedAt { get; set; }
+}
+
+// ======================= v8.0：社交群组 =======================
+
+/// <summary>群组：IsPlaza = 交友广场大群（全员默认加入、默认免打扰）；公开群可搜索加入，私密群仅邀请。</summary>
+public sealed class ChatGroup
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public string Name { get; set; } = string.Empty;
+
+    public string Description { get; set; } = string.Empty;
+
+    public Guid OwnerId { get; set; }
+
+    public bool IsPublic { get; set; } = true;
+
+    public bool IsPlaza { get; set; }
+
+    public int MaxMembers { get; set; } = 100;
+
+    public string? Announcement { get; set; }
+
+    public DateTimeOffset? AnnouncementUpdatedAt { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class GroupMember
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid GroupId { get; set; }
+
+    public Guid UserId { get; set; }
+
+    /// <summary>owner / admin / member。</summary>
+    public string Role { get; set; } = "member";
+
+    public DateTimeOffset JoinedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public DateTimeOffset? LastReadAt { get; set; }
+
+    public bool DoNotDisturb { get; set; }
+
+    public DateTimeOffset? MuteUntil { get; set; }
+
+    public string? MuteReason { get; set; }
+}
+
+public sealed class GroupMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid GroupId { get; set; }
+
+    public Guid UserId { get; set; }
+
+    public string Text { get; set; } = string.Empty;
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public bool IsDeleted { get; set; }
+}
+
+// ======================= v8.0：站内邮箱 =======================
+
+/// <summary>站内邮件：发件人/收件人各有一份删除标记；MD3 官方账号（Uid=0）可收可发；不接外网真实邮件。</summary>
+public sealed class MailMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid? FromUserId { get; set; }
+
+    public string FromAddress { get; set; } = string.Empty;
+
+    public string FromName { get; set; } = string.Empty;
+
+    public Guid? ToUserId { get; set; }
+
+    public string ToAddress { get; set; } = string.Empty;
+
+    public string ToName { get; set; } = string.Empty;
+
+    public string Subject { get; set; } = string.Empty;
+
+    public string Body { get; set; } = string.Empty;
+
+    public Guid? ReplyToId { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public DateTimeOffset? ReadAt { get; set; }
+
+    public bool SenderDeleted { get; set; }
+
+    public bool RecipientDeleted { get; set; }
+
+    public bool IsSystem { get; set; }
 }

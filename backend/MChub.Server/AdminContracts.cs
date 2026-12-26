@@ -28,7 +28,16 @@ public sealed record AdminUserDto(
     bool IsAdmin,
     int FriendCount,
     int ReportCount,
-    string? AvatarUrl);
+    string? AvatarUrl,
+    int Uid = 0,
+    string? Nickname = null,
+    bool OnlineRestricted = false,
+    string? OnlineRestrictedReason = null,
+    DateTimeOffset? OnlineRestrictedAt = null,
+    string? LastIp = null,
+    bool OnlineRestrictedActive = false,
+    DateTimeOffset? RulesAcceptedAt = null,
+    string? RulesAcceptedVersion = null);
 
 public sealed record AdminUserListResponse(int Total, int Page, int PageSize, List<AdminUserDto> Items);
 
@@ -38,7 +47,25 @@ public sealed record AdminUserDetailResponse(
     AdminUserDto User,
     List<AdminFriendDto> Friends,
     List<AdminAuditDto> Audit,
-    List<AdminScoreAdjustmentDto> Adjustments);
+    List<AdminScoreAdjustmentDto> Adjustments,
+    List<AdminPunishmentDto>? Punishments = null);
+
+public sealed record AdminPunishmentDto(
+    Guid Id,
+    Guid UserId,
+    string Level,
+    string LevelTitle,
+    string Reason,
+    string? EvidenceText,
+    string? EvidenceUrl,
+    string Source,
+    string SourceLabel,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? ExpiresAt,
+    DateTimeOffset? RevokedAt,
+    string? RevokeReason,
+    string? AdminName,
+    bool Active);
 
 public sealed record AdminAuditDto(
     Guid Id,
@@ -73,7 +100,11 @@ public sealed record AdminReportDto(
     DateTimeOffset CreatedAt,
     DateTimeOffset? HandledAt,
     string? HandleNote,
-    string? HandledByName);
+    string? HandledByName,
+    Guid? MessageId = null,
+    string? MessageKind = null,
+    string? MessageText = null,
+    Guid? GroupId = null);
 
 public sealed record AdminReportListResponse(int Total, int Page, int PageSize, List<AdminReportDto> Items);
 
@@ -83,7 +114,8 @@ public sealed record AdminReportHandleRequest(
     int? BanDays,
     string? BanReason,
     int? MuteDays,
-    string? MuteReason);
+    string? MuteReason,
+    bool? DeleteMessage = null);
 
 // ---------- 标语投稿审核 ----------
 

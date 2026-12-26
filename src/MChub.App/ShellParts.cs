@@ -49,7 +49,7 @@ public static class AppIcon
 /// <summary>顶栏：logo + MChub + 版本号 / 面包屑 / 窗口控制按钮。</summary>
 public sealed class TopBar : Control
 {
-    public string Version = "v7.2";
+        public string Version = "v8.0.0";
     public string Crumb = "";
     public bool IsMaximized;
     private int _hoverBtn;
@@ -212,7 +212,7 @@ public sealed class NavSidebar : Control
     private static readonly (string Key, string Glyph, string Children)[] Groups =
     {
         ("download", "download", "download/vanilla|download/versions|download/shaders|download/modpacks|download/mods"),
-        ("channel", "chat", "channel/mail|channel/forum|channel/friends|channel/plaza"),
+        ("channel", "chat", "channel/mail|channel/forum|channel/social|channel/news"),
     };
 
     private void LayoutRows(Graphics? g = null)
@@ -250,8 +250,8 @@ public sealed class NavSidebar : Control
         {
             Add("channel/mail", "mail", I18n.T("nav.mail"), 1, false);
             Add("channel/forum", "edit", I18n.T("nav.forum"), 1, false);
-            Add("channel/friends", "people", I18n.T("nav.friends"), 1, false);
-            Add("channel/plaza", "heart", I18n.T("nav.plaza"), 1, false);
+            Add("channel/social", "people", "社交", 1, false);
+            Add("channel/news", "globe", "MC 新闻", 1, false);
         }
 
         // 底部：账号 / 设置
@@ -275,7 +275,7 @@ public sealed class NavSidebar : Control
         // bottom rows
         _rows.RemoveAll(r => r.Key is "_account" or "settings");
 
-        var acc = new Row { Key = "_account", Glyph = App.User is null ? "login" : "user", Text = App.User is null ? I18n.T("nav.login") : App.User.Username, Rect = new Rectangle(pad, by, w, 40), Active = _route == "profile" };
+        var acc = new Row { Key = "_account", Glyph = App.User is null ? "login" : "user", Text = App.User is null ? I18n.T("nav.login") : App.User.Display + "  #" + App.User.Uid, Rect = new Rectangle(pad, by, w, 40), Active = _route == "profile" };
         var set = new Row { Key = "settings", Glyph = "settings", Text = I18n.T("nav.settings"), Rect = new Rectangle(pad, by + 44, w, 40), Active = _route == "settings" };
         _rows.Add(acc);
         _rows.Add(set);

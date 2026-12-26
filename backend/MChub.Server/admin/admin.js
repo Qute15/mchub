@@ -28,6 +28,7 @@
     rooms: { filter: 'all' },
     scores: { q: '' },
     codes: { filter: 'all' },
+    discipline: { tab: 'punishments', q: '' },
   };
 
   const ROUTES = {
@@ -38,6 +39,7 @@
     scores: { title: '隐藏分', render: renderScores },
     codes: { title: 'Support 兑换码', render: renderCodes },
     announcements: { title: '系统公告', render: renderAnnouncements },
+    discipline: { title: '处罚与合规', render: renderDiscipline },
   };
 
   // ------------------------------------------------ 基础
@@ -117,7 +119,7 @@
       $$('[data-x]', wrap).forEach((b) => { b.onclick = () => close(null); });
       $('[data-ok]', wrap).onclick = () => {
         const data = {};
-        $$('[name]', wrap).forEach((el) => { data[el.name] = el.type === 'checkbox' ? el.checked : el.value; });
+        $$('[name]', wrap).forEach((el) => { data[el.name] = el.type === 'checkbox' ? el.checked : (el.type === 'file' ? ((el.files && el.files[0]) || null) : el.value); });
         close(data);
       };
       const first = $('input, textarea, select', wrap);
@@ -272,6 +274,10 @@
     const adjusts = data.adjustments.length
       ? data.adjustments.map((a) => `<div style="padding:6px 0;border-bottom:1px solid var(--line2)"><b>${esc(a.adminName)}</b> · ${a.mode === 'set' ? '设定' : '调整'} ${a.oldScore} → ${a.newScore}（${a.delta >= 0 ? '+' : ''}${a.delta}）· ${fmt(a.createdAt)}<br><span class="muted">原因：${esc(a.reason)}</span></div>`).join('')
       : '<span class="muted">暂无隐藏分调整记录</span>';
+    const punishList = data.punishments || [];
+    const punish = punishList.length
+      ? punishList.map((p) => `<div style="padding:6px 0;border-bottom:1px solid var(--line2)"><b>${esc(p.level)} 类 · ${esc(p.levelTitle || '')}</b> · ${esc(p.reason || '')} · ${fmt(p.createdAt)} ${p.active ? badge('生效中', 'ok') : badge(p.revokedAt ? '已撤销' : '已失效', 'gray')}${p.evidenceText ? '<div class="muted" style="font-size:12px;margin-top:2px">证据：' + esc(p.evidenceText) + '</div>' : ''}${p.evidenceUrl ? `<div style="margin-top:4px"><a href="${esc(p.evidenceUrl)}" target="_blank" rel="noopener"><img src="${esc(p.evidenceUrl)}" alt="证据图片" style="max-width:160px;max-height:90px;border-radius:6px"></a></div>` : ''}<div class="muted" style="font-size:12px">来源：${esc(p.sourceLabel || p.source || '')}${p.adminName ? ' · ' + esc(p.adminName) : ''}${p.expiresAt ? ' · 到期 ' + fmt(p.expiresAt) : ''}${p.revokedAt ? ' · 撤销于 ' + fmt(p.revokedAt) + (p.revokeReason ? '（' + esc(p.revokeReason) + '）' : '') : ''}</div></div>`).join('')
+      : '<span class="muted">暂无处罚记录</span>';
 
     const html = `
       <div class="user-cell" style="margin-bottom:12px"><span class="avatar" style="width:46px;height:46px;font-size:18px">${u.avatarUrl ? `<img src="${esc(u.avatarUrl)}" alt="">` : esc((u.username || '?').slice(0, 1).toUpperCase())}</span><div><b style="font-size:17px">${esc(u.username)}</b> <span class="muted">${esc(u.email)}</span><div>${statusChips(u)}</div></div></div>
@@ -297,6 +303,8 @@
         ${u.isAdmin ? '' : `<button class="btn small" data-act="support">开通 / 续期 Support</button>`}
         ${u.isAdmin || !u.isSupport ? '' : `<button class="btn small ghost" data-act="unsupport">取消 Support</button>`}
         ${u.isAdmin ? '' : `<button class="btn small" data-act="level">修改等级 / 经验</button>`}
+        ${u.isAdmin ? '' : `<button class="btn small danger" data-act="punish">新增处罚</button>`}
+        ${u.isAdmin ? '' : `<button class="btn small ghost" data-act="notify">发送站内提醒</button>`}
         ${u.isAdmin ? '' : `<button class="btn small" data-act="resetpwd">重置密码</button>`}
         ${u.isAdmin ? '' : (u.isDeleted
           ? `<button class="btn small ok" data-act="restore">恢复账号</button>`
@@ -306,6 +314,8 @@
       <div>${friends}</div>
       <div class="section-title">隐藏分调整记录（${data.adjustments.length}）</div>
       <div>${adjusts}</div>
+      <div class="section-title">处罚记录（${punishList.length}）</div>
+      <div>${punish}</div>
       <div class="section-title">操作日志（最近 ${data.audit.length} 条）</div>
       <div>${logs}</div>`;
 
@@ -389,6 +399,18 @@
       if (!Number.isFinite(level) || !Number.isFinite(experience)) { toast('请填写合法的等级与经验值', true); return; }
       if (!r.reason.trim()) { toast('请填写原因', true); return; }
       await act('level', { level, experience, reason: r.reason.trim() }, '已修改等级 / 经验');
+    });
+
+    bind('punish', async () => { await openCreatePunishment(u); });
+
+    bind('notify', async () => {
+      const r = await ask('发送站内提醒 · ' + u.username, `<label>标题（1~60 字）<input name="title" maxlength="60" placeholder="例如：关于你近期发言的提醒" /></label><label>内容（1~500 字）<textarea name="body" maxlength="500"></textarea></label>`, { wide: true, okText: '发送提醒' });
+      if (!r) return;
+      if (!r.title.trim() || !r.body.trim()) { toast('请填写标题与内容', true); return; }
+      try {
+        await api(`/api/admin/users/${id}/notify`, { method: 'POST', body: { title: r.title.trim(), body: r.body.trim() } });
+        toast('已发送站内提醒');
+      } catch (e) { toast(e.message, true); }
     });
 
     bind('resetpwd', async () => {
@@ -607,9 +629,10 @@
         const options = `<option value="handled">已处理（支持 / 认可举报）</option><option value="rejected">已驳回（不认可举报）</option>`;
         const isTargetAdmin = rp.targetUsername && (rp.targetUsername === 'LuHongJian' || rp.targetUsername === 'Kuaite_15' || rp.targetUsername === 'HcYOYO');
         const r = await ask('处理举报 · 举报人 ' + rp.reporterName + (rp.targetUsername ? ' → ' + rp.targetUsername : ''), `
-          <div class="notice">举报内容：${esc(REPORT_CATS[rp.category] || rp.category)} · ${esc(rp.description)}</div>
+          <div class="notice">举报内容：${esc(REPORT_CATS[rp.category] || rp.category)} · ${esc(rp.description)}${rp.messageText ? '<br>被举报消息（' + (rp.messageKind === 'group' ? '群组' : '私聊') + '）：' + esc(rp.messageText) : ''}</div>
           <label>处理结果<select name="action">${options}</select></label>
           <label>处理备注（必填，会通知举报人）<textarea name="note" maxlength="500"></textarea></label>
+          ${rp.messageId ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="delMsg" style="width:auto" ${rp.messageKind === 'direct' ? 'checked' : ''} /> 同时删除被举报消息（内容将替换为「该消息因违规已被管理员删除」，不可恢复）</label>` : ''}
           ${rp.targetUserId && !isTargetAdmin ? `<div class="row2">
             <label>同时封禁被举报人（天，留空不封禁）<input name="banDays" type="number" min="1" max="3650" placeholder="留空 = 不封禁" /></label>
             <label>同时禁言被举报人（天，留空不禁言）<input name="muteDays" type="number" min="1" max="3650" placeholder="留空 = 不禁言" /></label>
@@ -623,6 +646,7 @@
         const body = { action: r.action, note: r.note.trim() };
         if (r.action === 'handled' && rp.targetUserId && r.banDays) { body.banDays = parseInt(r.banDays, 10); if (r.banReason && r.banReason.trim()) body.banReason = r.banReason.trim(); }
         if (r.action === 'handled' && rp.targetUserId && r.muteDays) { body.muteDays = parseInt(r.muteDays, 10); if (r.muteReason && r.muteReason.trim()) body.muteReason = r.muteReason.trim(); }
+        if (r.action === 'handled' && rp.messageId && r.delMsg) body.deleteMessage = true;
         try {
           await api('/api/admin/reports/' + rp.id + '/handle', { method: 'POST', body });
           toast('已处理并通知举报人');
@@ -862,6 +886,217 @@
   }
 
   // ------------------------------------------------ 事件绑定
+
+  // ================================================ 处罚与合规（v8）
+
+  function readAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.onerror = () => reject(new Error('读取图片失败'));
+      fr.readAsDataURL(file);
+    });
+  }
+
+  async function renderDiscipline() {
+    const tab = state.discipline.tab;
+    $('#content').innerHTML = `<div class="card">
+      <div class="toolbar">
+        <button class="tab ${tab === 'punishments' ? 'active' : ''}" data-dtab="punishments">处罚记录</button>
+        <button class="tab ${tab === 'ipbans' ? 'active' : ''}" data-dtab="ipbans">IP 封禁</button>
+        <button class="tab ${tab === 'mail' ? 'active' : ''}" data-dtab="mail">官方邮件（MD3官方）</button>
+        <button class="tab ${tab === 'allowlist' ? 'active' : ''}" data-dtab="allowlist">IP 白名单</button>
+        <span class="grow"></span>
+      </div>
+      <div class="notice">处罚分级：A 类＝封号 + 留档（原因、证据）；B 类＝停用在线功能（加好友除外），累计 2 次自动升 A 类；C 类＝临时禁言；D 类＝警告，累计 3 次自动转 C 类（默认禁言 1 天）。处罚立即生效并发送站内通知；A/B 类会触发同 IP 关联账号自动封 IP 检查。</div>
+    </div>
+    <div id="dPanel" style="margin-top:14px"><div class="card"><div class="empty">加载中…</div></div></div>`;
+    $$('[data-dtab]').forEach((b) => { b.onclick = () => { state.discipline.tab = b.dataset.dtab; renderDiscipline().catch((e) => toast(e.message, true)); }; });
+    if (tab === 'punishments') await loadPunishments();
+    else if (tab === 'ipbans') await loadIpBans();
+    else if (tab === 'allowlist') await loadAllowlist();
+    else await loadOfficialMail();
+  }
+
+  async function loadPunishments() {
+    const data = await api('/api/admin/punishments?page=1&pageSize=100');
+    const items = data.items || [];
+    const kw = (state.discipline.q || '').trim().toLowerCase();
+    const list = kw ? items.filter((p) => String(p.uid || '').includes(kw) || String(p.username || '').toLowerCase().includes(kw) || String(p.nickname || '').toLowerCase().includes(kw)) : items;
+    const rows = list.map((p) => `<tr>
+      <td>${fmt(p.createdAt)}</td>
+      <td>${p.username ? `<b>${esc(p.nickname || p.username)}</b> <span class="muted">@${esc(p.username)} #${esc(p.uid)}</span>` : '<span class="muted">—</span>'}</td>
+      <td>${badge(p.level + ' 类 · ' + (p.levelTitle || ''), p.level === 'A' ? 'danger' : p.level === 'B' ? 'warn' : p.level === 'C' ? 'blue' : 'gray')}</td>
+      <td style="max-width:320px"><b>${esc(p.reason)}</b>${p.evidenceText ? '<div class="muted" style="font-size:12px;margin-top:3px">证据：' + esc(p.evidenceText) + '</div>' : ''}${p.evidenceUrl ? `<div style="margin-top:4px"><a href="${esc(p.evidenceUrl)}" target="_blank" rel="noopener"><img src="${esc(p.evidenceUrl)}" alt="证据图片" style="max-width:160px;max-height:90px;border-radius:6px;border:1px solid var(--line2)"></a></div>` : ''}</td>
+      <td>${esc(p.sourceLabel || p.source)}${p.adminName ? '<div class="muted" style="font-size:12px">' + esc(p.adminName) + '</div>' : ''}</td>
+      <td>${p.level === 'A' ? '永久' : p.level === 'C' ? (p.expiresAt ? fmt(p.expiresAt) : '永久') : '按升级规则'}</td>
+      <td>${p.revoked ? badge('已撤销', 'gray') + (p.revokeReason ? '<div class="muted" style="font-size:12px">' + esc(p.revokeReason) + '</div>' : '') : (p.active ? badge('生效中', 'ok') : badge('已失效', 'gray'))}</td>
+      <td>${p.active ? `<button class="btn small ghost" data-revoke="${esc(p.id)}">撤销…</button>` : '<span class="muted">—</span>'}</td>
+    </tr>`).join('');
+    $('#dPanel').innerHTML = `<div class="card">
+      <div class="toolbar">
+        <input id="pQ" placeholder="按 UID / 用户名 / 昵称筛选…" value="${esc(state.discipline.q || '')}" style="max-width:220px" />
+        <button class="btn ghost" id="pRefresh">刷新</button>
+        <span class="grow"></span>
+        <button class="btn primary" id="pAdd">新增处罚…</button>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>时间</th><th>用户</th><th>等级</th><th>原因 / 证据</th><th>来源</th><th>期限</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows || '<tr><td colspan="8"><div class="empty">暂无处罚记录</div></td></tr>'}</tbody></table></div>
+      <div class="muted" style="margin-top:10px;font-size:12.5px">共 ${items.length} 条${kw ? '（已筛选）' : ''}。撤销处罚后会自动重算该用户的封禁 / 在线停用 / 禁言状态。B 类累计 2 次自动升 A 类、D 类累计 3 次自动转 C 类为系统自动记录。</div>
+    </div>`;
+    $('#pQ').oninput = (e) => { state.discipline.q = e.target.value; clearTimeout(loadPunishments._t); loadPunishments._t = setTimeout(() => loadPunishments().catch(() => {}), 260); };
+    $('#pRefresh').onclick = () => loadPunishments().catch((e) => toast(e.message, true));
+    $('#pAdd').onclick = () => openCreatePunishment(null).catch((e) => toast(e.message, true));
+    $$('[data-revoke]').forEach((b) => {
+      b.onclick = async () => {
+        const p = items.find((x) => x.id === b.dataset.revoke);
+        if (!p) return;
+        const r = await ask('撤销处罚 · ' + (p.nickname || p.username || '') + ' ' + p.level + ' 类', `<div class="notice">原因：${esc(p.reason)} · ${fmt(p.createdAt)}</div><label>撤销原因（必填）<textarea name="reason" maxlength="200"></textarea></label><div class="notice">撤销后会立即重算该用户的封禁 / 在线停用 / 禁言状态，并给用户发送通知。</div>`, { okText: '确认撤销' });
+        if (!r || !r.reason.trim()) return;
+        try { await api('/api/admin/punishments/' + p.id + '/revoke', { method: 'POST', body: { reason: r.reason.trim() } }); toast('已撤销处罚'); loadPunishments(); } catch (e) { toast(e.message, true); }
+      };
+    });
+  }
+
+  async function openCreatePunishment(preset) {
+    let u = preset || null;
+    if (!u) {
+      const r0 = await ask('新增处罚 · 查找用户', `<label>输入 UID / 用户名 / 昵称 / 邮箱查找用户<input name="kw" placeholder="例如 3 或 deploy1" /></label>`, { okText: '查找' });
+      if (!r0 || !r0.kw.trim()) return;
+      const list = await api('/api/admin/users?q=' + encodeURIComponent(r0.kw.trim()) + '&page=1&pageSize=20');
+      if (!list.items.length) { toast('没有找到匹配的用户', true); return; }
+      if (list.items.length === 1) u = list.items[0];
+      else {
+        const r1 = await ask('选择用户', `<label>匹配到 ${list.items.length} 个用户<select name="uid">${list.items.map((x) => `<option value="${esc(x.id)}">${esc(x.nickname || x.username)} @${esc(x.username)} #${x.uid} · ${esc(x.email)}</option>`).join('')}</select></label>`, { okText: '选择' });
+        if (!r1) return;
+        u = list.items.find((x) => x.id === r1.uid);
+      }
+      if (!u) return;
+    }
+    const r = await ask('新增处罚 · ' + (u.nickname || u.username) + ' #' + u.uid + ' @' + u.username, `
+      <label>处罚等级<select name="level">
+        <option value="D">D 类 · 警告（累计 3 次自动转 C 类，默认禁言 1 天）</option>
+        <option value="C">C 类 · 临时禁言</option>
+        <option value="B">B 类 · 停用在线功能（加好友除外），累计 2 次自动升 A 类</option>
+        <option value="A">A 类 · 封号 + 留档（永久）</option>
+      </select></label>
+      <label>处罚原因（2~300 字，必填，用户可见）<textarea name="reason" maxlength="300"></textarea></label>
+      <label>C 类禁言时长（仅 C 类生效）<select name="cDays"><option value="1">1 天</option><option value="7">7 天</option><option value="30">30 天</option><option value="">永久</option></select></label>
+      <label>证据说明（选填，≤500 字）<textarea name="evidenceText" maxlength="500"></textarea></label>
+      <label>证据图片（选填，≤2MB，jpg/png/gif/webp）<input name="evidenceImage" type="file" accept="image/*" /></label>
+      <div class="notice">处罚立即生效并给用户发站内通知；B 类累计 2 次、D 类累计 3 次会自动升级；A/B 类会触发同 IP 关联账号自动封 IP 检查。所有处罚永久留档，可撤销。</div>`, { wide: true, okText: '确认处罚' });
+    if (!r) return;
+    const reason = (r.reason || '').trim();
+    if (reason.length < 2) { toast('请填写处罚原因（至少 2 字）', true); return; }
+    const body = { level: r.level, reason, evidenceText: (r.evidenceText || '').trim() || null };
+    if (r.level === 'C') body.durationDays = r.cDays === '' ? null : parseInt(r.cDays, 10);
+    if (r.evidenceImage) {
+      if (r.evidenceImage.size > 2 * 1024 * 1024) { toast('证据图片不能超过 2MB', true); return; }
+      body.evidenceImage = await readAsDataUrl(r.evidenceImage);
+    }
+    try {
+      await api('/api/admin/users/' + u.id + '/punishments', { method: 'POST', body });
+      toast('已处罚 ' + (u.nickname || u.username) + '，并已发送站内通知');
+      state.discipline.tab = 'punishments';
+      await renderDiscipline();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function loadIpBans() {
+    const data = await api('/api/admin/ip-bans');
+    const items = data.items || [];
+    const rows = items.map((b) => `<tr>
+      <td class="mono"><b>${esc(b.ip)}</b></td>
+      <td>${esc(b.reason)}</td>
+      <td>${esc(b.sourceLabel || b.source)}${b.createdByName ? '<div class="muted" style="font-size:12px">' + esc(b.createdByName) + '</div>' : ''}</td>
+      <td>${fmt(b.createdAt)}</td>
+      <td>${b.isPermanent || !b.expiresAt ? '永久' : fmt(b.expiresAt)}</td>
+      <td>${b.active ? badge('生效中', 'danger') : badge('已解除 / 已过期', 'gray')}${b.liftedAt ? '<div class="muted" style="font-size:12px">' + fmt(b.liftedAt) + (b.liftReason ? ' · ' + esc(b.liftReason) : '') + '</div>' : ''}</td>
+      <td>${b.active ? `<button class="btn small ghost" data-lift="${esc(b.id)}">解除…</button>` : '<span class="muted">—</span>'}</td>
+    </tr>`).join('');
+    $('#dPanel').innerHTML = `<div class="card">
+      <div class="toolbar"><button class="btn ghost" id="ibRefresh">刷新</button><span class="grow"></span><button class="btn primary" id="ibAdd">手动封禁 IP…</button></div>
+      <div class="table-wrap"><table><thead><tr><th>IP</th><th>原因</th><th>来源</th><th>封禁时间</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows || '<tr><td colspan="7"><div class="empty">暂无 IP 封禁记录</div></td></tr>'}</tbody></table></div>
+      <div class="muted" style="margin-top:10px;font-size:12.5px">封禁立即生效：该 IP 访问 API 会被拒绝（403）。触发方式：管理员手动；境外访问第 3 次自动封；同 IP 关联账号累计 2 个 A 或 3 个 B 自动封；短时请求过多临时封 15 分钟。</div>
+    </div>`;
+    $('#ibRefresh').onclick = () => loadIpBans().catch((e) => toast(e.message, true));
+    $('#ibAdd').onclick = async () => {
+      const r = await ask('手动封禁 IP', `
+        <label>IP 地址<input name="ip" placeholder="例如 203.0.113.7" /></label>
+        <label>封禁时长<select name="minutes"><option value="">永久</option><option value="60">1 小时</option><option value="1440">1 天</option><option value="10080">7 天</option><option value="43200">30 天</option><option value="custom">自定义（分钟）…</option></select></label>
+        <label>自定义分钟数（0 = 永久）<input name="customMin" type="number" min="0" max="525600" /></label>
+        <label>封禁原因（2~300 字）<textarea name="reason" maxlength="300"></textarea></label>`, { danger: true, okText: '确认封禁' });
+      if (!r) return;
+      let minutes = r.minutes === '' ? 0 : (r.minutes === 'custom' ? parseInt(r.customMin || '0', 10) : parseInt(r.minutes, 10));
+      if (!Number.isFinite(minutes) || minutes < 0) minutes = 0;
+      if ((r.reason || '').trim().length < 2) { toast('请填写封禁原因（至少 2 字）', true); return; }
+      try { await api('/api/admin/ip-bans', { method: 'POST', body: { ip: (r.ip || '').trim(), reason: r.reason.trim(), durationMinutes: minutes } }); toast('已封禁 IP'); loadIpBans(); } catch (e) { toast(e.message, true); }
+    };
+    $$('[data-lift]').forEach((b) => {
+      b.onclick = async () => {
+        const r = await ask('解除 IP 封禁', `<label>解除原因（必填）<textarea name="reason" maxlength="200"></textarea></label>`, { okText: '确认解除' });
+        if (!r || !r.reason.trim()) return;
+        try { await api('/api/admin/ip-bans/' + b.dataset.lift, { method: 'DELETE', body: { reason: r.reason.trim() } }); toast('已解除'); loadIpBans(); } catch (e) { toast(e.message, true); }
+      };
+    });
+  }
+
+  async function loadOfficialMail() {
+    const data = await api('/api/admin/official-mail?page=1&pageSize=50');
+    const items = data.items || [];
+    const rows = items.map((m) => `<tr>
+      <td>${fmt(m.createdAt)}</td>
+      <td><b>${esc(m.fromName)}</b><div class="muted mono" style="font-size:11.5px">${esc(m.fromAddress)}</div></td>
+      <td style="max-width:420px"><b>${esc(m.subject)}</b><div class="muted" style="white-space:pre-wrap;margin-top:4px">${esc(m.body)}</div></td>
+      <td>${m.replied ? badge('已回复', 'ok') : (m.readAt ? badge('已读', 'blue') : badge('未读', 'gray'))}</td>
+      <td>${m.replied ? '<span class="muted">—</span>' : `<button class="btn small primary" data-reply="${esc(m.id)}">回复…</button>`}</td>
+    </tr>`).join('');
+    $('#dPanel').innerHTML = `<div class="card">
+      <div class="toolbar"><button class="btn ghost" id="omRefresh">刷新</button><span class="grow"></span><span class="muted">共 ${data.total} 封 · 用户写给「MD3官方」的站内邮件</span></div>
+      <div class="table-wrap"><table><thead><tr><th>时间</th><th>发件人</th><th>主题 / 内容</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows || '<tr><td colspan="5"><div class="empty">暂无用户来信</div></td></tr>'}</tbody></table></div>
+    </div>`;
+    $('#omRefresh').onclick = () => loadOfficialMail().catch((e) => toast(e.message, true));
+    $$('[data-reply]').forEach((b) => {
+      b.onclick = async () => {
+        const m = items.find((x) => x.id === b.dataset.reply);
+        if (!m) return;
+        const r = await ask('回复邮件 · ' + m.fromName, `<div class="notice">来信主题：${esc(m.subject)}<br>${esc(m.body)}</div><label>回复内容（必填）<textarea name="body" maxlength="2000" style="min-height:120px"></textarea></label>`, { wide: true, okText: '发送回复' });
+        if (!r || !r.body.trim()) return;
+        try { await api('/api/admin/official-mail/' + m.id + '/reply', { method: 'POST', body: { body: r.body.trim() } }); toast('回复已发送'); loadOfficialMail(); } catch (e) { toast(e.message, true); }
+      };
+    });
+  }
+
+  async function loadAllowlist() {
+    const data = await api('/api/admin/allowlist');
+    const items = data.items || [];
+    const rows = items.map((ip) => `<tr><td class="mono"><b>${esc(ip)}</b></td><td><button class="btn small ghost" data-al-remove="${esc(ip)}">移除</button></td></tr>`).join('');
+    $('#dPanel').innerHTML = `<div class="card">
+      <div class="toolbar"><button class="btn ghost" id="alRefresh">刷新</button><span class="grow"></span><span class="muted">当前访问 IP：<b class="mono">${esc(data.currentIp || '未知')}</b></span></div>
+      <div class="notice">${data.enabled ? '白名单已启用：只有列表中的 IP / 网段可以访问管理站（8100 端口）。' : '白名单为空 = 暂不限制来源 IP。添加任意一条后立即生效，仅列表中的 IP / 网段可访问管理站。'} 添加前请确认已包含你当前使用的 IP（${esc(data.currentIp || '未知')}）；如需放行全部可添加 <b>*</b>。</div>
+      <div class="toolbar" style="margin-top:10px">
+        <input id="alIp" placeholder="IP、CIDR 网段（如 203.0.113.0/24）或 *" style="max-width:300px" />
+        <button class="btn primary" id="alAdd">添加</button>
+      </div>
+      <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>允许访问的 IP / 网段</th><th>操作</th></tr></thead><tbody>${rows || '<tr><td colspan="2"><div class="empty">白名单为空（不限制来源 IP）</div></td></tr>'}</tbody></table></div>
+      <div class="muted" style="margin-top:10px;font-size:12.5px">配置文件：服务器 /opt/mchub/admin-allowlist.json；也可在此维护。若把自己锁在外面，可在服务器上编辑或删除该文件后重启服务。</div>
+    </div>`;
+    $('#alRefresh').onclick = () => loadAllowlist().catch((e) => toast(e.message, true));
+    const doAdd = async () => {
+      const ip = ($('#alIp').value || '').trim();
+      if (!ip) { toast('请填写 IP、网段或 *', true); return; }
+      if (!confirm(`确认把 ${ip} 加入管理站来源 IP 白名单？\n添加后仅白名单内的 IP 能访问管理站。`)) return;
+      try { await api('/api/admin/allowlist', { method: 'POST', body: { ip } }); toast('已添加'); loadAllowlist(); } catch (e) { toast(e.message, true); }
+    };
+    $('#alAdd').onclick = doAdd;
+    $('#alIp').onkeydown = (e) => { if (e.key === 'Enter') doAdd(); };
+    $$('[data-al-remove]').forEach((b) => {
+      b.onclick = async () => {
+        const ip = b.dataset.alRemove;
+        if (!confirm(`确认从白名单移除 ${ip}？`)) return;
+        try { await api('/api/admin/allowlist/remove', { method: 'POST', body: { ip } }); toast('已移除'); loadAllowlist(); } catch (e) { toast(e.message, true); }
+      };
+    });
+  }
 
   $('#loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
