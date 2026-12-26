@@ -326,3 +326,8 @@ et11.0-windows WinForms，ProjectReference MChub.Core；输出 MChub.exe，自�
 - 自动化验证：`dotnet build` 0 错误；`dotnet test` 96 通过；本地干净库（`ConnectionStrings__Default=Data Source=G:\mchub\_setup\v8test.db`，端口 5090）运行 `_setup/v8-api-test.py` **81/81 PASS**（覆盖：健康检查/规则文本/注册 UID 递增+默认昵称/规则同意/改名唯一性与 30 天限制/搜索 UID·昵称/公开主页/交友广场全员群/群创建/站内邮箱收发已读回复官方信/好友请求按 UID/在线状态/私聊与举报/管理员登录与用户详情/处罚与撤销/自动升级 B→A/D→C/封禁与登录限制/在线功能停用/举报删消息/IP 封禁增删查/官方邮件回复/审计日志/自注销）。
 - 真机验证（G:\mchub\mchub\MChub.exe，v8.0.0）：规则弹窗（未同意时）→ 勾选同意 → 启动页（deploy1 #1，v8.0.0）；邮箱页（收件箱空态、系统公告与通知：v7.2 上线公告）；社交页 → 群组 → 进入交友广场（8 人、群主 MD3官方 #0）→ 发送群聊消息成功并显示；设置页（账号卡 `deploy1 #1 Lv.1`、昵称与 UID、社区规则入口、注销账号）正常。
 - 桌面壳发布：`_setup/publish-release.ps1 -Publish` → `G:\mchub\mchub\MChub.exe` 115,612,778 bytes，sha256 `fa9f6270ed0d…`；归档 `D:\Users\LHJ20\Desktop\MChub\MChub v8.0.0.exe`（含时间戳副本）与 `versions.json` 更新；重启后 v8.0.0 正常运行。
+
+### 16.5 GitHub 发布结果（2026-12-27）
+- main 提交 `4bad9a2`（36 files changed，+5910 / -349）；标签 `v8.0.0`；Release <https://github.com/md3team/mchub/releases/tag/v8.0.0>，资产：`MChub.v8.0.0.exe`（115,612,778 bytes）、`MChub.v5.0.pdf`、`MChub.v5.4.pdf`。
+- Issue 台账：#1、#2、#4、#5 已留言并关闭；#3（家长控制）已留言说明待细化需求，保持 open。
+- 归档：`D:\Users\LHJ20\Desktop\MChub\` 含 `MChub v8.0.0.exe`（及时间戳副本）、v7.0/v7.1/v7.2 与 MChubWeb v6.2/v6.3/v6.4、versions.json。
